@@ -1,7 +1,7 @@
 # Ali Glass — Status do Projeto 02
 
 > **Tipo de documento:** snapshot numerado do estado de implementação  
-> **Arquivo:** `DOC/02_PROJECT_STATUS.md`  
+> **Arquivo:** `docs/02_PROJECT_STATUS.md`  
 > **Data do snapshot:** 19/12/2026  
 > **Projeto / crate:** `ali-glass`  
 > **Versão declarada no Cargo.toml:** `0.1.0`  
@@ -16,7 +16,7 @@ Este arquivo descreve o estado conhecido do projeto após a inclusão da primeir
 
 Uma IA que assumir o projeto DEVE ler:
 
-1. `DOC/ALI_GLASS_SPEC.md` — especificação completa do produto e requisitos aprovados.
+1. `docs/ALI_GLASS_SPEC.md` — especificação completa do produto e requisitos aprovados.
 2. Este arquivo, por ser o maior prefixo numérico — posição atual, implementação, validação e próximas tarefas.
 
 O snapshot `01_PROJECT_STATUS.md` permanece como histórico e não deve ser sobrescrito.
@@ -261,4 +261,4 @@ Após P2: modelo de pastas, operações de organização, drag-and-drop e persis
 # 8. Resumo para retomada por outra IA
 
 O próximo trabalho deve começar integrando e validando o patch de instância única, não implementando ainda a biblioteca de aplicativos. A alteração modifica `Cargo.toml`, adiciona `src/instance.rs` e modifica minimamente `src/main.rs`: usa lock exclusivo via `fs2` em `$XDG_RUNTIME_DIR/ali-glass.lock`, socket Unix privado em `$XDG_RUNTIME_DIR/ali-glass.sock`, mensagem `TOGGLE\n`, `iced::Subscription` para entregar o evento e saída graciosa por `iced::exit()`. A dependência nova é `fs2 = "0.4.3"`.
- O patch ainda não foi compilado nem testado pelo usuário. O último `cargo check` do estado anterior encontrou `E0308` em `event::listen_with`; foi entregue uma correção, mas o resultado posterior não foi reportado. Consultar `DOC/ALI_GLASS_SPEC.md` para requisitos normativos e atualizar o próximo snapshot apenas depois de validar resultados reais.
+ O patch ainda não foi compilado nem testado pelo usuário. O último `cargo check` do estado anterior encontrou `E0308` em `event::listen_with`; foi entregue uma correção, mas o resultado posterior não foi reportado. Consultar `docs/ALI_GLASS_SPEC.md` para requisitos normativos e atualizar o próximo snapshot apenas depois de validar resultados reais.

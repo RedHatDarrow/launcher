@@ -45,7 +45,7 @@ Nunca se deve concluir que um requisito está implementado apenas porque aparece
 - Registrar mudanças relevantes no histórico ao final do documento.
 - Não inserir relatórios de compilação, bugs momentâneos ou listas de arquivos modificados nesta especificação; esses dados pertencem ao relatório numerado `NN_PROJECT_STATUS.md` mais recente.
 - Se o código e esta especificação divergirem, registrar a divergência no documento de estado e propor a correção; não redefinir o requisito apenas para justificar o código existente.
-- Os documentos de referência do projeto ficam na pasta `DOC/`. O arquivo de especificação mantém o nome estável `ALI_GLASS_SPEC.md`.
+- Os documentos de referência do projeto ficam na pasta `docs/`. O arquivo de especificação mantém o nome estável `ALI_GLASS_SPEC.md`.
 - Os relatórios de estado são snapshots numerados: `01_PROJECT_STATUS.md`, `02_PROJECT_STATUS.md`, `03_PROJECT_STATUS.md` etc. Ao criar um novo snapshot relevante, usar o próximo número livre, preservar os anteriores e considerar o maior prefixo como o status atual. Não renomear nem sobrescrever um snapshot anterior.
 
 ---
@@ -932,7 +932,7 @@ ali-glass/
 ├── Cargo.lock
 ├── config/
 │   └── default.toml
-├── DOC/
+├── docs/
 │   ├── ALI_GLASS_SPEC.md       # requisitos normativos e estáveis
 │   └── 01_PROJECT_STATUS.md    # primeiro snapshot de progresso; próximo: 02_...
 ├── docs/
@@ -1187,7 +1187,7 @@ A IA não deve inventar respostas definitivas para esses pontos. Pode propor op�
 
 Ao continuar o projeto:
 
-1. Ler esta especificação e também o `NN_PROJECT_STATUS.md` de maior prefixo numérico dentro de `DOC/`.
+1. Ler esta especificação e também o `NN_PROJECT_STATUS.md` de maior prefixo numérico dentro de `docs/`.
 2. Inspecionar o estado real do repositório antes de editar qualquer arquivo.
 3. Não presumir que os patches de conversas anteriores ainda estão aplicados; verificar o conteúdo atual.
 4. Não substituir arquivos completos quando uma alteração localizada for suficiente.
@@ -1196,7 +1196,7 @@ Ao continuar o projeto:
 7. Nunca afirmar que compilou, testou ou executou algo sem realmente fazê-lo.
 8. Solicitar ao usuário os resultados de `cargo check`, `cargo test` ou execução quando o ambiente da IA não permitir validar.
 9. Manter `cargo check` e `cargo test` verdes antes de avançar para novas funcionalidades, sempre que possível.
-10. Ao concluir uma etapa relevante, criar o próximo snapshot `NN_PROJECT_STATUS.md` dentro de `DOC/`, incrementando o prefixo numérico, preservando snapshots anteriores e registrando apenas testes realmente executados e pendências.
+10. Ao concluir uma etapa relevante, criar o próximo snapshot `NN_PROJECT_STATUS.md` dentro de `docs/`, incrementando o prefixo numérico, preservando snapshots anteriores e registrando apenas testes realmente executados e pendências.
 11. Atualizar esta especificação somente quando requisitos ou decisões forem alterados/aprovados.
 12. Preservar a configuração TOML como interface principal de personalização; evitar espalhar constantes visuais pelo código.
 13. Não introduzir dependências grandes sem justificar seu papel, custo, maturidade e impacto na compilação.
@@ -1209,7 +1209,7 @@ Ao continuar o projeto:
 | Versão | Data | Alteração |
 |---|---|---|
 | 1.0 | 19/12/2026 | Primeira consolidação da visão, arquitetura, geometria, animações, aparência, configuração TOML, biblioteca de aplicativos, pastas, desempenho, segurança e critérios de aceitação. Inclui limite máximo aprovado de 3072 × 1728 logical px e deslocamento inicial de 25%. |
-| 1.1 | 19/12/2026 | Define a pasta `DOC/` para os documentos de referência e a convenção de snapshots numerados `NN_PROJECT_STATUS.md`; o status inicial é `01_PROJECT_STATUS.md`. |
+| 1.1 | 19/12/2026 | Define a pasta `docs/` para os documentos de referência e a convenção de snapshots numerados `NN_PROJECT_STATUS.md`; o status inicial é `01_PROJECT_STATUS.md`. |
 | 1.2 | 19/12/2026 | Define o comportamento de instância única: primeira execução abre; execuções subsequentes enviam toggle para fechar a instância ativa. Especifica IPC por socket Unix privado em `XDG_RUNTIME_DIR` e critérios de aceitação. |
 | 1.3 | 19/12/2026 | Refinamento de segurança da instância única: adiciona lock exclusivo de kernel via `fs2`, separa o lock persistente do socket IPC e define recuperação de socket obsoleto sem corrida entre inicializações concorrentes. |
 
