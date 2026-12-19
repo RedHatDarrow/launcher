@@ -1,0 +1,46 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+*.pdb
+
+# Keep Cargo.lock committed: Ali Glass is an application, not a reusable library.
+# Cargo.lock
+
+# Debugging, profiling and coverage output
+*.profraw
+*.profdata
+/cobertura.xml
+/coverage/
+/flamegraph.svg
+/perf.data*
+
+# Local runtime output
+*.log
+/logs/
+
+# Environment variables and local secrets
+.env
+.env.*
+!.env.example
+
+# Local editor / IDE state
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Rust analyzer / tooling caches
+.rustc_info.json
+
+# Nix / direnv local state
+.direnv/
+/result
+/result-*
+
+# Temporary archives and patch bundles
+*.zip
+*.tar
+*.tar.gz
+*.tgz
