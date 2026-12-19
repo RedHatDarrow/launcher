@@ -1,7 +1,7 @@
 # Ali Glass — Especificação do Projeto
 
 > **Tipo de documento:** especificação funcional, visual e técnica  
-> **Versão da especificação:** 1.4  
+> **Versão da especificação:** 1.9  
 > **Data:** 19/12/2026  
 > **Estado:** baseline de requisitos consolidada; decisões explicitamente pendentes estão marcadas como **A DEFINIR**.  
 > **Idioma deste documento:** português (Brasil)
@@ -32,7 +32,7 @@ O estado real do desenvolvimento deve ser mantido em um segundo documento, separ
 Quando esse segundo documento existir, a IA DEVE ler **os dois**:
 
 1. `ALI_GLASS_SPEC.md` para saber o que o programa deve fazer;
-2. o arquivo `NN_PROJECT_STATUS.md` com o maior prefixo numérico para saber o que já foi feito e em que estado está. No momento desta versão, o snapshot mais recente é `03_PROJECT_STATUS.md`.
+2. o arquivo `NN_PROJECT_STATUS.md` com o maior prefixo numérico para saber o que já foi feito e em que estado está. No momento desta versão, o snapshot mais recente é `08_PROJECT_STATUS.md`.
 
 Nunca se deve concluir que um requisito está implementado apenas porque aparece nesta especificação. A confirmação de implementação exige inspeção do código e/ou testes documentados no arquivo de estado.
 
@@ -215,8 +215,8 @@ A separação é conceitual e visual. A implementação PODE desenhar as duas ca
 O fundo DEVE:
 
 - cobrir toda a área útil do monitor selecionado;
-- usar uma cor neutra escura, inspirada no aspecto do macOS atual;
-- ter transparência suficiente para revelar levemente o wallpaper/desktop;
+- usar preto (`#000000`) com opacidade mínima, para cobrir a saída sem escurecer visivelmente o wallpaper/desktop;
+- preservar o máximo possível das cores e da luminosidade do conteúdo que está atrás da folha;
 - entrar com fade-in suave;
 - ficar atrás da folha;
 - receber clique fora da folha quando `close_on_backdrop_click = true`.
@@ -225,14 +225,24 @@ O fundo DEVE:
 
 | Parâmetro | Valor |
 |---|---:|
-| Cor | `#090A0D` |
-| Opacidade | `0.46` |
+| Cor | `#000000` |
+| Opacidade | `0.01` (1% opaco / 99% transparente) |
 | Cobrir toda a saída | `true` |
-| Duração do fade-in | `260 ms` |
+| Duração do fade-in | `750 ms` |
 
 A cor e a opacidade são aproximadas para atingir a intenção visual; não se deve afirmar que reproduzem exatamente o material ou a cor proprietária da Apple.
 
-Blur real do wallpaper NÃO é requisito obrigatório desta primeira base. A transparência deve funcionar sem depender de blur do compositor. Uma opção de blur via Hyprland pode ser avaliada separadamente no futuro, sem tornar o lançador dependente dela.
+A paleta padrão é uma variante de vidro cinza-claro: a folha usa `#e4e7eC` com opacidade `0.95`, texto escuro e superfícies internas brancas em alphas moderados. O backdrop fullscreen usa preto (`#000000`) com opacidade `0.01` (99% transparente), evitando clarear ou escurecer perceptivelmente o desktop. Os valores hexadecimais e alphas são aproximações estáticas do Ali Glass, não valores oficiais publicados pela Apple ou pelo Cutefish. A Apple documenta `NSVisualEffectView` como um material semântico cuja aparência depende do material, modo de composição e configurações do sistema. O Cutefish documenta blur de backdrop no compositor e tint aplicado pela superfície cliente.
+
+Referências de implementação visual:
+- [Apple — NSVisualEffectView](https://developer.apple.com/documentation/appkit/nsvisualeffectview)
+- [Apple — Human Interface Guidelines: Materials](https://developer.apple.com/design/human-interface-guidelines/materials)
+- [Cutefish — Architecture](https://cutefish.org/docs/architecture/)
+- [Cutefish — novidades de novembro de 2026](https://cutefish.org/blog/whats-new-november-2026/)
+
+O alpha do fundo e da folha é composto: a folha é desenhada sobre o backdrop fullscreen. O backdrop quase transparente não deve aplicar uma camada preta relevante sobre a tela. A folha, com opacidade `0.95`, é quase opaca; o efeito de vidro vem principalmente do acabamento da superfície, bordas, brilho, sombras e, quando disponível, blur do conteúdo por trás dela via regra de layer do Hyprland. Cor/alpha sozinhos não implementam blur nem vibrancy.
+
+O lançador DEVE continuar utilizável sem blur ou vibrancy do compositor. A integração com Hyprland é uma melhoria visual opcional, documentada na seção 7.9. O blur deve ser filtrado por alpha para não borrar a região do backdrop com opacidade de 1%; a folha, com opacidade de 95%, permanece elegível ao blur.
 
 ## 4.3 Folha / launcher sheet
 
@@ -249,10 +259,10 @@ A folha DEVE:
 
 | Parâmetro | Valor |
 |---|---:|
-| Cor | `#1B1E25` |
-| Opacidade | `0.94` |
-| Borda | `#EDF2FF` |
-| Opacidade da borda | `0.15` |
+| Cor | `#e4e7eC` |
+| Opacidade | `0.95` |
+| Borda | `#FFFFFF` |
+| Opacidade da borda | `0.72` |
 | Espessura da borda | `1.2` logical px |
 
 ## 4.4 Cantos arredondados e superellipse
@@ -299,7 +309,7 @@ O brilho superior é configurável:
 |---|---:|
 | Ativado | `true` |
 | Cor | `#FFFFFF` |
-| Opacidade | `0.10` |
+| Opacidade | `0.38` |
 | Espessura | `1.0` logical px |
 | Offset vertical | `1.2` logical px |
 | Início horizontal | `0.12` da largura |
@@ -398,12 +408,12 @@ As animações de abertura são parte central da experiência. Devem ser suaves,
 
 - O fundo começa a surgir em `t = 0`.
 - Deve fazer fade de transparência zero até a opacidade configurada.
-- Duração padrão: `260 ms`.
+- Duração padrão: `750 ms`.
 
 ## 6.3 Folha
 
-- A animação da folha começa aproximadamente **200 ms depois** do início da animação do fundo.
-- Duração padrão do crescimento: `460 ms`.
+- A animação da folha começa aproximadamente **250 ms depois** do início da animação do fundo.
+- Duração padrão do crescimento: `500 ms`.
 - Escala inicial: `85%` da largura e altura finais.
 - Escala final: `100%`.
 - Curva padrão da escala e da posição: `[0.85, 0.09, 0.15, 0.91]`; a curva do fundo é independente.
@@ -504,7 +514,7 @@ A troca de modo não deve alterar a organização subjacente nem os dados da bib
 | Largura do tile | `98` logical px |
 | Tamanho do ícone | `72` logical px |
 | Raio do ícone | `20` logical px |
-| Borda do ícone | `#FFFFFF`, opacidade `0.18`, largura `1.0` |
+| Borda do ícone | `#FFFFFF`, opacidade `0.68`, largura `1.0` |
 | Glifo substituto | `28` logical px |
 | Fonte do nome | `13` logical px |
 | Espaço ícone/nome | `9` logical px |
@@ -525,8 +535,8 @@ A troca de modo não deve alterar a organização subjacente nem os dados da bib
 | Fonte da descrição | `12` logical px |
 | Fonte da categoria | `11` logical px |
 | Espaçamento entre textos | `5` logical px |
-| Superfície | `#30363F`, opacidade `0.48` |
-| Borda | `#E6EBFA`, opacidade `0.08`, largura `1.0` |
+| Superfície | `#FFFFFF`, opacidade `0.42` |
+| Borda | `#FFFFFF`, opacidade `0.78`, largura `1.0` |
 | Raio da superfície | `16` logical px |
 
 ## 7.5 Valores padrão do modo Lista
@@ -543,8 +553,8 @@ A troca de modo não deve alterar a organização subjacente nem os dados da bib
 | Espaçamento entre textos | `3` logical px |
 | Espaço ícone/texto | `14` logical px |
 | Glifo de expansão | `›`, tamanho `22` logical px |
-| Superfície | `#30363F`, opacidade `0.48` |
-| Borda | `#E6EBFA`, opacidade `0.08`, largura `1.0` |
+| Superfície | `#FFFFFF`, opacidade `0.48` |
+| Borda | `#FFFFFF`, opacidade `0.78`, largura `1.0` |
 | Raio da superfície | `16` logical px |
 
 ## 7.6 Pesquisa
@@ -565,10 +575,12 @@ A pesquisa fuzzy deve ser adotada ou avaliada para tornar a busca tolerante a pe
 
 ## 7.7 Cores e tipografia padrão
 
+A folha padrão é clara; portanto, textos e elementos de informação usam cores escuras para manter contraste.
+
 | Elemento | Valor |
 |---|---|
-| Texto primário | `#F0F2FA` |
-| Texto secundário | `#A6B0C2` |
+| Texto primário | `#20242A` |
+| Texto secundário | `#5B6470` |
 | Título | `29` logical px |
 | Subtítulo | `14` logical px |
 | Espaço título/subtítulo | `5` logical px |
@@ -576,6 +588,66 @@ A pesquisa fuzzy deve ser adotada ou avaliada para tornar a busca tolerante a pe
 | Espaço entre seções | `24` logical px |
 
 Os textos padrão podem ser em inglês no template inicial, mas devem ser configuráveis. Uma estratégia de localização/i18n completa ainda está **A DEFINIR**.
+
+### 7.8 Paleta padrão de vidro cinza-claro quase opaco
+
+A paleta padrão aprovada pelo usuário usa backdrop preto praticamente transparente e uma folha cinza-clara quase opaca. Os valores hexadecimais e alphas são defaults visuais próprios do Ali Glass, não tokens oficiais da Apple, KDE ou Cutefish. A folha usa `#e4e7eC` com opacidade `0.95`; o backdrop usa `#000000` com opacidade `0.01`, para cobrir toda a saída sem clarear significativamente o desktop. O acabamento é harmonizado com texto grafite, superfícies brancas translúcidas, bordas claras e destaque azul.
+
+| Elemento | Cor | Opacidade |
+|---|---|---:|
+| Backdrop | `#000000` | `0.01` |
+| Folha | `#e4e7eC` | `0.95` |
+| Borda da folha | `#FFFFFF` | `0.72` |
+| Brilho superior | `#FFFFFF` | `0.38` |
+| Sombra | `#000000` | `0.014` por camada |
+| Texto primário | `#25292F` | `1.0` |
+| Texto secundário | `#5B6470` | `1.0` |
+| Pesquisa | `#FFFFFF` | `0.52` |
+| Borda da pesquisa | `#FFFFFF` | `0.82` |
+| Seleção da pesquisa | `#0A84FF` | `0.24` |
+| Modo ativo | `#0A84FF` | `0.84` |
+| Modo inativo | `#687382` | `0.12` |
+| Modo hover | `#FFFFFF` | `0.56` |
+| Borda de controles | `#FFFFFF` | `0.72` |
+| Borda de ícones | `#FFFFFF` | `0.68` |
+| Superfícies de cartões | `#FFFFFF` | `0.42` |
+| Superfícies de lista | `#FFFFFF` | `0.48` |
+| Bordas de cartões/lista | `#FFFFFF` | `0.78` |
+
+A folha com opacidade `0.95` permite pouca influência visual do wallpaper através de sua superfície base. O backdrop não deve aplicar uma película perceptível sobre a saída. Os elementos internos usam brancos em alpha moderado para criar separação visual sem introduzir cores concorrentes. O azul `#0A84FF` é reservado a seleção e estado ativo. O blur e a vibrancy do desktop continuam sendo responsabilidades opcionais do compositor Hyprland, não do TOML.
+
+### 7.9 Integração opcional com blur e vibrancy do Hyprland
+
+A saturação do conteúdo desfocado não é controlada pelo TOML do Ali Glass. No Hyprland, `decoration.blur.vibrancy` aumenta a saturação das cores desfocadas e `vibrancy_darkness` controla a intensidade em áreas escuras. A opção `vibrancy` pertence à configuração global `decoration.blur`; a lista atual de efeitos de `hl.layer_rule()` permite ativar blur e definir `ignore_alpha`, mas não possui um parâmetro de vibrancy por layer.
+
+Para o namespace `ali-launcher`, a regra de layer pode habilitar blur apenas nos pixels com alpha acima do limiar. Como o backdrop tem alpha `0.01` e a folha `0.95`, o limiar `0.03` deve deixar o backdrop sem blur e permitir blur na folha:
+
+```lua
+hl.layer_rule({
+    match = { namespace = "ali-launcher" },
+    blur = true,
+    ignore_alpha = 0.03,
+})
+```
+
+A vibrancy pode ser ajustada globalmente no Hyprland:
+
+```lua
+hl.config({
+    decoration = {
+        blur = {
+            vibrancy = 0.30,
+            vibrancy_darkness = 0.0,
+        },
+    },
+})
+```
+
+**Limitação importante:** a vibrancy é global para as superfícies que recebem blur. Ela também afeta outras superfícies desfocadas do Hyprland, e não somente o Ali Glass. O projeto NÃO deve alterar automaticamente a configuração pessoal do Hyprland. A integração acima é opcional e deve ser aplicada pelo usuário. O efeito e o limiar de alpha precisam ser verificados visualmente no Hyprland da máquina-alvo.
+
+Referências oficiais:
+- [Hyprland — Config options: decoration.blur / vibrancy](https://wiki.hypr.land/configuring/core/config-options/)
+- [Hyprland — Layer rules: blur / ignore_alpha](https://wiki.hypr.land/configuring/core/rules/layer-rules/)
 
 ---
 
@@ -794,9 +866,9 @@ O fallback padrão deve ser uma janela fullscreen transparente, sem decoração 
 ### `[animation]`
 
 - `[animation.curves]` com curvas independentes `backdrop_fade`, `sheet_scale` e `sheet_position`, cada uma no formato `[x1, y1, x2, y2]`;
-- `backdrop_fade_ms = 260`;
-- `sheet_delay_ms = 200`;
-- `sheet_growth_ms = 460`;
+- `backdrop_fade_ms = 750`;
+- `sheet_delay_ms = 250`;
+- `sheet_growth_ms = 500`;
 - `sheet_initial_scale = 0.85`;
 - `sheet_settle_start_scale = 0.95`;
 - `sheet_initial_vertical_offset_percent = 25.0`;
@@ -805,13 +877,13 @@ O fallback padrão deve ser uma janela fullscreen transparente, sem decoração 
 ### `[background]`
 
 - `covers_output = true`;
-- cor `#090A0D`;
-- opacidade `0.46`.
+- cor `#000000`;
+- opacidade `0.01` (99% transparente).
 
 ### `[sheet]`
 
-- cor `#1B1E25`;
-- opacidade `0.94`;
+- cor `#e4e7eC`;
+- opacidade `0.95`;
 - forma `superellipse`;
 - expoente `4.4`;
 - segmentos por canto `24`;
@@ -840,8 +912,8 @@ O fallback padrão deve ser uma janela fullscreen transparente, sem decoração 
 
 ### `[colors]`
 
-- `text_primary = "#F0F2FA"`;
-- `text_secondary = "#A6B0C2"`.
+- `text_primary = "#25292F"`;
+- `text_secondary = "#5B6470"`.
 
 ### `[ui]`
 
@@ -1086,7 +1158,7 @@ A versão completa só deve ser considerada alinhada a esta especificação quan
 ## 15.4 Animação
 
 - [ ] Fundo inicia com fade-in.
-- [ ] Folha começa 200 ms depois do início do fundo.
+- [ ] Folha começa 250 ms depois do início do fundo.
 - [ ] Folha começa em 85% do tamanho final.
 - [ ] Centro começa 25% da altura final abaixo do centro da tela.
 - [ ] Deslocamento permanece até a folha atingir 95% do tamanho final.
@@ -1231,6 +1303,11 @@ Ao continuar o projeto:
 | 1.2 | 19/12/2026 | Define o comportamento de instância única: primeira execução abre; execuções subsequentes enviam toggle para fechar a instância ativa. Especifica IPC por socket Unix privado em `XDG_RUNTIME_DIR` e critérios de aceitação. |
 | 1.3 | 19/12/2026 | Refinamento de segurança da instância única: adiciona lock exclusivo de kernel via `fs2`, separa o lock persistente do socket IPC e define recuperação de socket obsoleto sem corrida entre inicializações concorrentes. |
 | 1.4 | 19/12/2026 | Substitui nomes de easing fixos por curvas Bézier cúbicas independentes e configuráveis para fade do fundo, escala da folha e posição da folha; define formato `[x1, y1, x2, y2]`, suporte a overshoot limitado e ferramenta de edição sugerida. |
+| 1.5 | 19/12/2026 | Atualiza os valores padrão da paleta escura para uma aproximação visual do painel Apps do macOS e do glass do Cutefish; documenta que cores/alphas fixos não reproduzem os materiais semânticos, blur e vibrancy nativos. |
+| 1.6 | 19/12/2026 | Substitui a folha escura por uma superfície de vidro branco fosco translúcido, ajusta textos para tons escuros e harmoniza pesquisa, controles, cartões, lista, bordas e brilho com a superfície clara. |
+| 1.7 | 19/12/2026 | Substitui o vidro branco por uma paleta de vidro cinza neutro centrada em `#A4A7AC`; harmoniza backdrop, bordas, textos, pesquisa, controles, cartões e lista com tons neutros levemente frios. |
+| 1.8 | 19/12/2026 | Define backdrop branco com 1% de opacidade para minimizar o clareamento da tela e folha cinza-clara `#C4C7CC` com 60% de opacidade; harmoniza os controles claros e documenta blur seletivo por alpha e vibrancy global opcional do Hyprland. |
+| 1.9 | 19/12/2026 | Define backdrop preto `#000000` a 1% e folha `#e4e7eC` a 95%; harmoniza controles, superfícies, bordas e textos em torno do cinza-claro e aprova timings de animação de 750/250/500 ms, preservando as curvas Bézier configuradas. |
 
 ---
 
