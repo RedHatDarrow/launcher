@@ -1,0 +1,214 @@
+# Ali Glass — configuração padrão (schema v1)
+# Dimensões em pixels lógicos; opacidades entre 0.0 e 1.0.
+# O programa copia este arquivo para $XDG_CONFIG_HOME/ali-glass/config.toml
+# (ou ~/.config/ali-glass/config.toml) na primeira execução.
+
+schema_version = 1
+
+[launcher]
+namespace = "ali-launcher"
+close_on_escape = true
+close_on_backdrop_click = true
+
+[backend]
+# auto: tenta layer-shell e usa janela se falhar.
+# layer_shell: exige layer-shell; não usa fallback.
+# window: força o fallback em janela.
+mode = "auto"
+
+[layer_shell]
+layer = "overlay"
+# "active", "all" ou o nome de uma saída Wayland específica.
+output = "active"
+keyboard_interactivity = "exclusive"
+exclusive_zone = -1
+margin_top = 0
+margin_right = 0
+margin_bottom = 0
+margin_left = 0
+surface_width = 0
+surface_height = 0
+anchors = ["top", "bottom", "left", "right"]
+events_transparent = false
+
+[window_fallback]
+enabled = true
+fullscreen = true
+decorations = false
+transparent = true
+resizable = false
+position = "centered"
+initial_width = 1920
+initial_height = 1080
+
+[rendering]
+antialiasing = true
+
+[layout]
+# Um único fator de escala preserva exatamente a proporção da tela.
+screen_fraction = 0.80
+preserve_screen_aspect_ratio = true
+# 80% de uma tela 4K UHD (3840x2160): 3072x1728 pixels lógicos.
+max_width = 3072.0
+max_height = 1728.0
+max_size_unit = "logical_pixels"
+padding_left = 0.10
+padding_right = 0.10
+padding_top = 0.10
+padding_bottom = 0.10
+
+[animation]
+easing = "ease_out_cubic"
+backdrop_fade_ms = 260
+sheet_delay_ms = 200
+sheet_growth_ms = 460
+sheet_initial_scale = 0.85
+sheet_settle_start_scale = 0.95
+# Distância entre o centro inicial da folha e o centro da tela,
+# expressa como percentual da altura FINAL da folha.
+sheet_initial_vertical_offset_percent = 25.0
+content_follows_sheet_opacity = true
+
+[background]
+covers_output = true
+# color = "#090A0D"
+color = "#ff0000"
+# opacity = 0.46
+opacity = 0.96
+
+[sheet]
+# color = "#1B1E25"
+color = "#FFFFFF"
+opacity = 0.84
+corner_shape = "superellipse"
+corner_exponent = 4.4
+corner_segments_per_corner = 24
+corner_radius_ratio = 0.035
+corner_radius_min = 24.0
+corner_radius_max = 42.0
+border_color = "#EDF2FF"
+border_opacity = 0.15
+border_width = 1.2
+
+[sheet.shadow]
+enabled = true
+color = "#000000"
+layers = 6
+opacity_per_layer = 0.014
+spread_start = 2.0
+spread_step = 2.2
+y_offset_start = 8.0
+y_offset_step = 1.5
+
+[sheet.top_highlight]
+enabled = true
+color = "#FFFFFF"
+opacity = 0.10
+width = 1.0
+y_offset = 1.2
+start_x_fraction = 0.12
+end_x_fraction = 0.88
+
+[colors]
+text_primary = "#F0F2FA"
+text_secondary = "#A6B0C2"
+
+[ui]
+default_view = "icons" # "icons", "cards" ou "list"
+heading = "Applications"
+subtitle = "Your library, in one place"
+search_placeholder = "Search applications"
+empty_state_text = "No applications found"
+empty_state_font_size = 16.0
+heading_title_size = 29.0
+heading_subtitle_size = 14.0
+heading_text_spacing = 5.0
+heading_content_spacing = 16.0
+section_spacing = 24.0
+
+[ui.search]
+font_size = 16.0
+padding_vertical = 14.0
+padding_horizontal = 18.0
+corner_radius = 15.0
+background_color = "#0B0D11"
+background_opacity = 0.52
+border_color = "#E0E8FA"
+border_opacity = 0.11
+border_width = 1.0
+selection_color = "#5A85D9"
+selection_opacity = 0.45
+
+[ui.mode_switch]
+label_icons = "Icons"
+label_cards = "Cards"
+label_list = "List"
+gap = 6.0
+font_size = 13.0
+padding_vertical = 9.0
+padding_horizontal = 14.0
+corner_radius = 12.0
+active_background_color = "#476397"
+active_background_opacity = 0.95
+inactive_background_color = "#2B303D"
+inactive_background_opacity = 0.72
+hover_background_color = "#454D5E"
+hover_background_opacity = 0.88
+border_color = "#E6EBFA"
+border_opacity = 0.10
+border_width = 1.0
+
+[ui.icons]
+columns = 6
+column_spacing = 26.0
+row_spacing = 28.0
+tile_width = 98.0
+icon_size = 72.0
+icon_corner_radius = 20.0
+icon_border_color = "#FFFFFF"
+icon_border_opacity = 0.18
+icon_border_width = 1.0
+placeholder_glyph_size = 28.0
+label_font_size = 13.0
+icon_label_spacing = 9.0
+
+[ui.cards]
+columns = 3
+column_spacing = 16.0
+row_spacing = 16.0
+width = 255.0
+padding = 15.0
+icon_size = 52.0
+icon_corner_radius = 15.0
+glyph_scale = 0.40
+icon_text_spacing = 14.0
+title_font_size = 16.0
+description_font_size = 12.0
+category_font_size = 11.0
+text_spacing = 5.0
+surface_color = "#30363F"
+surface_opacity = 0.48
+border_color = "#E6EBFA"
+border_opacity = 0.08
+border_width = 1.0
+surface_corner_radius = 16.0
+
+[ui.list]
+row_spacing = 8.0
+padding_vertical = 10.0
+padding_horizontal = 14.0
+icon_size = 38.0
+icon_corner_radius = 11.0
+placeholder_glyph_size = 15.0
+title_font_size = 15.0
+category_font_size = 12.0
+text_spacing = 3.0
+icon_text_spacing = 14.0
+disclosure_glyph = "›"
+disclosure_glyph_size = 22.0
+surface_color = "#30363F"
+surface_opacity = 0.48
+border_color = "#E6EBFA"
+border_opacity = 0.08
+border_width = 1.0
+surface_corner_radius = 16.0
