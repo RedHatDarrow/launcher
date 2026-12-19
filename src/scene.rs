@@ -1,4 +1,4 @@
-use iced::{Color, Point, Rectangle, Theme};
+use iced::{Color, Point, Rectangle, Size, Theme};
 use iced::widget::canvas::{self, Frame, Path, Program, Stroke};
 
 use crate::{
@@ -24,21 +24,6 @@ impl<Message> Program<Message> for Backdrop<'_> {
         _cursor: iced::mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
-
-        if self.config.background.covers_output {
-            let backdrop = Path::rectangle(Point::ORIGIN, bounds.size());
-            let color = config::color(&self.config.background.color);
-            frame.fill(
-                &backdrop,
-                Color::from_rgba(
-                    color.r,
-                    color.g,
-                    color.b,
-                    self.config.background.opacity * self.animation.backdrop,
-                ),
-            );
-        }
-
         let geometry = OverlayGeometry::calculate(
             bounds.size(),
             self.animation,
@@ -46,28 +31,112 @@ impl<Message> Program<Message> for Backdrop<'_> {
             &self.config.animation,
         );
 
-        draw_sheet(
-            &mut frame,
-            geometry,
-            self.animation.sheet,
-            &self.config.sheet,
-        );
+        if self.config.background.covers_output {
+            // Keep the backdrop outside the sheet's opacity-group bounds so the
+            // final destination-multiply pass only affects the sheet group.
+            let (shadow_side, shadow_top, shadow_bottom) =
+                sheet_shadow_extents(&self.config.sheet);
+            let group = Rectangle {
+                x: geometry.left - shadow_side,
+                y: geometry.top - shadow_top,
+                width: geometry.width + shadow_side * 2.0,
+                height: geometry.height + shadow_top + shadow_bottom,
+            };
+            let color = config::color(&self.config.background.color);
+            let backdrop_color = Color::from_rgba(
+                color.r,
+                color.g,
+                color.b,
+                self.config.background.opacity * self.animation.backdrop,
+            );
+            let left = group.x.clamp(0.0, bounds.width);
+            let top = group.y.clamp(0.0, bounds.height);
+            let right = (group.x + group.width).clamp(0.0, bounds.width);
+            let bottom = (group.y + group.height).clamp(0.0, bounds.height);
+            let regions = [
+                Rectangle { x: 0.0, y: 0.0, width: bounds.width, height: top },
+                Rectangle {
+                    x: 0.0,
+                    y: bottom,
+                    width: bounds.width,
+                    height: (bounds.height - bottom).max(0.0),
+                },
+                Rectangle {
+                    x: 0.0,
+                    y: top,
+                    width: left,
+                    height: (bottom - top).max(0.0),
+                },
+                Rectangle {
+                    x: right,
+                    y: top,
+                    width: (bounds.width - right).max(0.0),
+                    height: (bottom - top).max(0.0),
+                },
+            ];
+
+            for region in regions {
+                if region.width > 0.0 && region.height > 0.0 {
+                    let backdrop = Path::rectangle(
+                        Point::new(region.x, region.y),
+                        Size::new(region.width, region.height),
+                    );
+                    frame.fill(&backdrop, backdrop_color);
+                }
+            }
+        }
 
         vec![frame.into_geometry()]
     }
 }
 
-fn draw_sheet(
-    frame: &mut Frame,
-    geometry: OverlayGeometry,
-    progress: f32,
-    style: &SheetConfig,
-) {
-    let opacity_progress = progress.clamp(0.0, 1.0);
-    if opacity_progress <= 0.0 {
-        return;
+pub struct SheetSurface<'a> {
+    pub geometry: OverlayGeometry,
+    pub config: &'a SheetConfig,
+}
+
+impl<Message> Program<Message> for SheetSurface<'_> {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        draw_sheet(&mut frame, self.geometry, self.config);
+        vec![frame.into_geometry()]
+    }
+}
+
+pub fn sheet_shadow_extents(style: &SheetConfig) -> (f32, f32, f32) {
+    if !style.shadow.enabled || style.shadow.layers == 0 {
+        return (0.0, 0.0, 0.0);
     }
 
+    let mut side = 0.0_f32;
+    let mut top = 0.0_f32;
+    let mut bottom = 0.0_f32;
+
+    for layer in 0..style.shadow.layers {
+        let spread = (style.shadow.spread_start
+            + layer as f32 * style.shadow.spread_step)
+            .max(0.0);
+        let offset = style.shadow.y_offset_start
+            + layer as f32 * style.shadow.y_offset_step;
+
+        side = side.max(spread * 0.5);
+        top = top.max(-offset);
+        bottom = bottom.max(offset + spread);
+    }
+
+    (side, top.max(0.0), bottom.max(0.0))
+}
+
+fn draw_sheet(frame: &mut Frame, geometry: OverlayGeometry, style: &SheetConfig) {
     let rect = Rectangle {
         x: geometry.left,
         y: geometry.top,
@@ -100,7 +169,7 @@ fn draw_sheet(
                     shadow_color.r,
                     shadow_color.g,
                     shadow_color.b,
-                    style.shadow.opacity_per_layer * opacity_progress,
+                    style.shadow.opacity_per_layer,
                 ),
             );
         }
@@ -121,7 +190,7 @@ fn draw_sheet(
             sheet_color.r,
             sheet_color.g,
             sheet_color.b,
-            style.opacity * opacity_progress,
+            style.opacity,
         ),
     );
 
@@ -133,7 +202,7 @@ fn draw_sheet(
                 border_color.r,
                 border_color.g,
                 border_color.b,
-                style.border_opacity * opacity_progress,
+                style.border_opacity,
             ))
             .with_width(style.border_width),
     );
@@ -158,7 +227,7 @@ fn draw_sheet(
                     highlight_color.r,
                     highlight_color.g,
                     highlight_color.b,
-                    highlight.opacity * opacity_progress,
+                    highlight.opacity,
                 ))
                 .with_width(highlight.width),
         );
@@ -232,4 +301,34 @@ fn superellipse(
 
         builder.close();
     })
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opacity_group_extents_cover_configured_shadows() {
+        let config = crate::config::AppConfig::defaults();
+        let (side, top, bottom) = sheet_shadow_extents(&config.sheet);
+
+        let mut expected_side = 0.0_f32;
+        let mut expected_top = 0.0_f32;
+        let mut expected_bottom = 0.0_f32;
+        for layer in 0..config.sheet.shadow.layers {
+            let spread = (config.sheet.shadow.spread_start
+                + layer as f32 * config.sheet.shadow.spread_step)
+                .max(0.0);
+            let offset = config.sheet.shadow.y_offset_start
+                + layer as f32 * config.sheet.shadow.y_offset_step;
+            expected_side = expected_side.max(spread * 0.5);
+            expected_top = expected_top.max(-offset);
+            expected_bottom = expected_bottom.max(offset + spread);
+        }
+
+        assert_eq!(side, expected_side);
+        assert_eq!(top, expected_top.max(0.0));
+        assert_eq!(bottom, expected_bottom.max(0.0));
+    }
 }

@@ -104,7 +104,8 @@ pub struct AnimationConfig {
     pub sheet_initial_scale: f32,
     pub sheet_settle_start_scale: f32,
     pub sheet_initial_vertical_offset_percent: f32,
-    pub content_follows_sheet_opacity: bool,
+    #[serde(default, rename = "content_follows_sheet_opacity")]
+    _legacy_content_follows_sheet_opacity: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

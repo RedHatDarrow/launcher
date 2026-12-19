@@ -5,8 +5,10 @@ use crate::config::AnimationConfig;
 #[derive(Debug, Clone, Copy)]
 pub struct AnimationProgress {
     pub backdrop: f32,
-    /// Eased progress used for sheet scale and opacity.
+    /// Eased progress used for sheet scale.
     pub sheet: f32,
+    /// The same sheet curve, clamped for the post-composition group-opacity pass.
+    pub sheet_opacity: f32,
     /// Independently eased progress used for the final vertical settling motion.
     pub sheet_position: f32,
 }
@@ -56,6 +58,7 @@ impl AnimationClock {
         AnimationProgress {
             backdrop,
             sheet,
+            sheet_opacity: sheet.clamp(0.0, 1.0),
             sheet_position,
         }
     }
@@ -87,6 +90,21 @@ mod tests {
     }
 
     #[test]
+    fn sheet_opacity_uses_the_sheet_scale_curve_continuously() {
+        let config = crate::config::AppConfig::defaults();
+        let mut clock = AnimationClock::start();
+        let halfway = clock.started_at
+            + Duration::from_millis(config.animation.sheet_delay_ms)
+            + Duration::from_millis(config.animation.sheet_growth_ms / 2);
+        clock.advance(halfway);
+        let progress = clock.progress(&config.animation);
+
+        assert_eq!(progress.sheet_opacity, progress.sheet.clamp(0.0, 1.0));
+        assert!(progress.sheet_opacity > 0.0);
+        assert!(progress.sheet_opacity < 1.0);
+    }
+
+    #[test]
     fn animation_curves_reach_their_final_positions() {
         let config = crate::config::AppConfig::defaults();
         let mut clock = AnimationClock::start();
@@ -96,6 +114,7 @@ mod tests {
 
         assert_eq!(progress.backdrop, 1.0);
         assert_eq!(progress.sheet, 1.0);
+        assert_eq!(progress.sheet_opacity, 1.0);
         assert_eq!(progress.sheet_position, 1.0);
     }
 }

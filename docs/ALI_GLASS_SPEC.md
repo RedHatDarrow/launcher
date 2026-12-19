@@ -1,7 +1,7 @@
 # Ali Glass — Especificação do Projeto
 
 > **Tipo de documento:** especificação funcional, visual e técnica  
-> **Versão da especificação:** 1.9  
+> **Versão da especificação:** 2.1  
 > **Data:** 19/12/2026  
 > **Estado:** baseline de requisitos consolidada; decisões explicitamente pendentes estão marcadas como **A DEFINIR**.  
 > **Idioma deste documento:** português (Brasil)
@@ -32,7 +32,7 @@ O estado real do desenvolvimento deve ser mantido em um segundo documento, separ
 Quando esse segundo documento existir, a IA DEVE ler **os dois**:
 
 1. `ALI_GLASS_SPEC.md` para saber o que o programa deve fazer;
-2. o arquivo `NN_PROJECT_STATUS.md` com o maior prefixo numérico para saber o que já foi feito e em que estado está. No momento desta versão, o snapshot mais recente é `08_PROJECT_STATUS.md`.
+2. o arquivo `NN_PROJECT_STATUS.md` com o maior prefixo numérico para saber o que já foi feito e em que estado está. No momento desta versão, o snapshot mais recente é `09_PROJECT_STATUS.md`.
 
 Nunca se deve concluir que um requisito está implementado apenas porque aparece nesta especificação. A confirmação de implementação exige inspeção do código e/ou testes documentados no arquivo de estado.
 
@@ -210,6 +210,8 @@ A interface deve ser composta por duas camadas visuais principais:
 
 A separação é conceitual e visual. A implementação PODE desenhar as duas camadas dentro de uma única superfície Wayland fullscreen usando o renderer GPU. Não é obrigatório criar duas superfícies Wayland independentes. A solução de uma única superfície é preferível quando simplifica composição, sincronização e animação.
 
+A folha e todo o seu conteúdo devem participar de um único grupo de opacidade. `Backdrop` e `SheetSurface` são elementos de cena separados: o primeiro desenha o fundo fora dos bounds reservados para a folha; o segundo desenha a superfície e as sombras dentro do grupo. Os widgets são desenhados sobre `SheetSurface`. Um desenho GPU final com blending de destino multiplica os canais RGBA premultiplicados já renderizados, limitado aos bounds da folha e de suas sombras. A operação ocorre no render pass existente do Iced, sem leitura de pixels pela CPU e sem criar uma textura offscreen. O widget de multiplicação deve ser o último elemento visual do grupo.
+
 ## 4.2 Fundo / backdrop
 
 O fundo DEVE:
@@ -240,7 +242,7 @@ Referências de implementação visual:
 - [Cutefish — Architecture](https://cutefish.org/docs/architecture/)
 - [Cutefish — novidades de novembro de 2026](https://cutefish.org/blog/whats-new-november-2026/)
 
-O alpha do fundo e da folha é composto: a folha é desenhada sobre o backdrop fullscreen. O backdrop quase transparente não deve aplicar uma camada preta relevante sobre a tela. A folha, com opacidade `0.95`, é quase opaca; o efeito de vidro vem principalmente do acabamento da superfície, bordas, brilho, sombras e, quando disponível, blur do conteúdo por trás dela via regra de layer do Hyprland. Cor/alpha sozinhos não implementam blur nem vibrancy.
+O backdrop e a folha têm animações independentes. A área coberta pela folha e por suas sombras fica fora do retângulo de desenho do backdrop; isso impede que o passe de opacidade da folha modifique a transparência do backdrop. A folha, com opacidade configurada `0.95`, é quase opaca; o efeito de vidro vem principalmente do acabamento da superfície, bordas, brilho, sombras e, quando disponível, blur do conteúdo por trás dela via regra de layer do Hyprland. Cor/alpha sozinhos não implementam blur nem vibrancy.
 
 O lançador DEVE continuar utilizável sem blur ou vibrancy do compositor. A integração com Hyprland é uma melhoria visual opcional, documentada na seção 7.9. O blur deve ser filtrado por alpha para não borrar a região do backdrop com opacidade de 1%; a folha, com opacidade de 95%, permanece elegível ao blur.
 
@@ -435,11 +437,22 @@ O deslocamento NÃO é 25% da altura atual animada; é 25% da altura final da fo
 
 A escala horizontal e vertical deve evoluir proporcionalmente, sem deformar o painel.
 
-## 6.5 Opacidade do conteúdo
+## 6.5 Opacidade do grupo da folha
 
-- Texto, ícones, controles e widgets devem acompanhar o aparecimento da folha.
-- Por padrão, a opacidade dos elementos internos acompanha o progresso da animação da folha.
-- O conteúdo não deve aparecer abruptamente antes da folha.
+A folha, o conteúdo, as bordas, o brilho e as sombras DEVEM receber uma única opacidade de grupo, aplicada depois que todos esses elementos tiverem sido desenhados.
+
+- O conteúdo deve ser desenhado com suas opacidades visuais normais; não animar individualmente o alpha de textos, ícones, controles ou superfícies internas.
+- A cor da folha e os elementos internos são compostos primeiro no framebuffer da superfície Wayland.
+- `SheetSurface`, conteúdo, bordas, brilho e sombras são desenhados dentro do grupo, depois do backdrop e antes do desenho de multiplicação.
+- Um único desenho GPU final, usando blending de destino, multiplica os canais RGBA premultiplicados do grupo pelo progresso de opacidade da folha.
+- A opacidade do grupo começa em `0.0` quando a animação da folha começa e chega a `1.0` ao final.
+- O progresso de opacidade usa exatamente a mesma curva Bézier configurada em `sheet_scale`, sem segundo fade, reset, fade-out ou curva independente.
+- A opacidade configurada em `[sheet].opacity` continua sendo a opacidade visual final da superfície; o multiplicador de grupo chega a `1.0` e não substitui esse valor.
+- O desenho de multiplicação deve cobrir os limites da folha e de todas as sombras configuradas. O backdrop não deve estar presente nesses limites durante o passe, para que a opacidade da folha não altere a animação independente do fundo.
+- O desenho de multiplicação deve ser executado depois da folha e de todo o conteúdo, sem I/O, readback de pixels para CPU ou alocação de textura por frame.
+- `opaque()` do Iced pode continuar sendo usado para capturar eventos do mouse; ele NÃO é um mecanismo de opacidade visual.
+
+O legado `content_follows_sheet_opacity` pode ser aceito silenciosamente ao carregar configurações antigas, mas é ignorado e não aparece no template padrão. A opacidade de grupo é sempre aplicada.
 
 ## 6.6 Valores e curvas configuráveis
 
@@ -469,7 +482,7 @@ A configuração também deve permitir alterar:
 - escala inicial;
 - escala em que começa o assentamento/centralização;
 - deslocamento vertical inicial em percentual;
-- sincronização da opacidade interna.
+- opacidade única pós-composição do grupo da folha, aplicada por um desenho GPU final com blending de destino.
 
 ## 6.7 Animação de fechamento
 
@@ -872,7 +885,8 @@ O fallback padrão deve ser uma janela fullscreen transparente, sem decoração 
 - `sheet_initial_scale = 0.85`;
 - `sheet_settle_start_scale = 0.95`;
 - `sheet_initial_vertical_offset_percent = 25.0`;
-- `content_follows_sheet_opacity = true`.
+- A opacidade do grupo da folha é sempre aplicada pelo renderer e acompanha `sheet_scale`; não há mais chave configurável para ativá-la/desativá-la.
+- `content_follows_sheet_opacity` é aceito apenas como chave legada em configurações existentes e ignorado.
 
 ### `[background]`
 
@@ -1023,7 +1037,7 @@ ali-glass/
 │   ├── ALI_GLASS_SPEC.md       # requisitos normativos e estáveis
 │   ├── 01_PROJECT_STATUS.md    # primeiro snapshot histórico
 │   ├── 02_PROJECT_STATUS.md    # segundo snapshot histórico
-│   ├── 03_PROJECT_STATUS.md    # snapshot atual nesta versão
+│   ├── NN_PROJECT_STATUS.md    # snapshots numerados; usar o maior prefixo
 │   └── design-decisions.md
 └── src/
     ├── main.rs                 # inicialização e escolha de backend
@@ -1032,6 +1046,7 @@ ali-glass/
     ├── easing.rs               # avaliação genérica de curvas Bézier cúbicas
     ├── geometry.rs             # geometria responsiva da folha
     ├── scene.rs                # fundo, folha, bordas, sombras e superellipse
+    ├── opacity.rs              # desenho GPU de opacidade global pós-composição
     ├── ui.rs                   # layout, widgets e modos de apresentação
     ├── apps/                   # descoberta, modelo, ícones e lançamento
     ├── library/                # pastas, ordenação e persistência
@@ -1047,8 +1062,9 @@ Os diretórios `apps`, `library` e `search` representam a separação desejada p
 - `animation.rs`: animações baseadas em tempo e curvas configuradas.
 - `easing.rs`: função genérica de cubic Bézier, sem dependência externa.
 - `geometry.rs`: dimensões finais, escala animada, deslocamento e centralização.
-- `scene.rs`: composição GPU do backdrop e da folha.
-- `ui.rs`: estrutura visual e três modos de apresentação.
+- `scene.rs`: desenho separado do backdrop (`Backdrop`) e da superfície da folha/sombras (`SheetSurface`), mais cálculo dos bounds de sombra.
+- `opacity.rs`: desenho wgpu final que multiplica a opacidade do grupo da folha no render pass existente.
+- `ui.rs`: estrutura visual e três modos de apresentação; widgets são renderizados sem fade individual.
 - `apps/`: descobrir e representar aplicativos, resolver ícones e iniciar processos via APIs apropriadas.
 - `library/`: grupos/pastas, ordenação e persistência das escolhas do usuário.
 - `search/`: pesquisa incremental e índice de metadados.
@@ -1164,7 +1180,10 @@ A versão completa só deve ser considerada alinhada a esta especificação quan
 - [ ] Deslocamento permanece até a folha atingir 95% do tamanho final.
 - [ ] Centralização ocorre durante os últimos 5% de crescimento.
 - [ ] Folha termina com escala 100% e centro exato da tela.
-- [ ] Conteúdo acompanha a opacidade da folha.
+- [ ] Folha, conteúdo, bordas, brilho e sombras recebem uma única opacidade pós-composição.
+- [ ] A opacidade do grupo começa em zero e acompanha continuamente a mesma curva Bézier da escala até chegar a um.
+- [ ] Não há fade individual dos widgets nem alteração da opacidade do backdrop dentro dos bounds do grupo.
+- [ ] Testar a animação sobre aplicações claras e escuras para verificar ausência de salto de opacidade.
 - [ ] Movimento é baseado em tempo e não em número fixo de quadros.
 
 ## 15.5 Visualização
@@ -1308,6 +1327,8 @@ Ao continuar o projeto:
 | 1.7 | 19/12/2026 | Substitui o vidro branco por uma paleta de vidro cinza neutro centrada em `#A4A7AC`; harmoniza backdrop, bordas, textos, pesquisa, controles, cartões e lista com tons neutros levemente frios. |
 | 1.8 | 19/12/2026 | Define backdrop branco com 1% de opacidade para minimizar o clareamento da tela e folha cinza-clara `#C4C7CC` com 60% de opacidade; harmoniza os controles claros e documenta blur seletivo por alpha e vibrancy global opcional do Hyprland. |
 | 1.9 | 19/12/2026 | Define backdrop preto `#000000` a 1% e folha `#e4e7eC` a 95%; harmoniza controles, superfícies, bordas e textos em torno do cinza-claro e aprova timings de animação de 750/250/500 ms, preservando as curvas Bézier configuradas. |
+| 2.0 | 19/12/2026 | Define opacidade única pós-composição para toda a folha (superfície, conteúdo, bordas, brilho e sombras), controlada continuamente pela mesma curva Bézier da escala. Especifica um desenho GPU de multiplicação do destino, bounds incluindo sombras e separação do backdrop para evitar que ele receba a opacidade da folha. A chave `content_follows_sheet_opacity` passa a ser legada e ignorada. |
+| 2.1 | 19/12/2026 | Formaliza a separação dos elementos de cena `Backdrop` (fundo fora dos bounds da folha) e `SheetSurface` (superfície e sombras dentro do grupo), com widgets desenhados acima e o desenho GPU de multiplicação como último elemento visual. |
 
 ---
 

@@ -3,6 +3,7 @@ mod config;
 mod easing;
 mod geometry;
 mod instance;
+mod opacity;
 mod scene;
 mod ui;
 
@@ -11,7 +12,7 @@ use std::error::Error;
 use iced::{
     Alignment, Color, Element, Event, Fill, Length, Size, Subscription, Task, Theme,
     event, keyboard, window,
-    widget::{column, container, mouse_area, opaque, space, stack},
+    widget::{column, container, mouse_area, opaque, row, space, stack},
 };
 use iced_layershell::{
     application as layer_application,
@@ -23,7 +24,7 @@ use iced_layershell::{
 use animation::AnimationClock;
 use config::AppConfig;
 use geometry::OverlayGeometry;
-use scene::Backdrop;
+use scene::{Backdrop, SheetSurface, sheet_shadow_extents};
 use ui::{DemoApp, ViewMode, app_content};
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -321,16 +322,12 @@ fn sheet_layer(state: &Launcher, geometry: OverlayGeometry) -> Element<'_, Messa
     };
 
     let animation = state.animation_progress();
-    let content_opacity = if state.config.animation.content_follows_sheet_opacity {
-        animation.sheet.clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
+    // Descendants keep their normal alpha; the final GPU draw fades the group.
     let content = app_content(
         state.view_mode,
         &state.query,
         state.demo_apps,
-        content_opacity,
+        1.0,
         &state.config.ui,
         &state.config.colors,
     );
@@ -341,9 +338,58 @@ fn sheet_layer(state: &Launcher, geometry: OverlayGeometry) -> Element<'_, Messa
         .padding(padding)
         .style(container::transparent);
 
+    let (shadow_side, shadow_top, shadow_bottom) =
+        sheet_shadow_extents(&state.config.sheet);
+    let group_width = geometry.width + shadow_side * 2.0;
+    let group_height = geometry.height + shadow_top + shadow_bottom;
+
+    let sheet_surface = iced::widget::canvas(SheetSurface {
+        geometry: OverlayGeometry {
+            width: geometry.width,
+            height: geometry.height,
+            left: shadow_side,
+            top: shadow_top,
+        },
+        config: &state.config.sheet,
+    })
+    .width(Length::Fixed(group_width))
+    .height(Length::Fixed(group_height));
+
+    let content_layer = column![
+        space::Space::new().height(Length::Fixed(shadow_top)),
+        row![
+            space::Space::new().width(Length::Fixed(shadow_side)),
+            sheet_contents,
+            space::horizontal(),
+        ]
+        .width(Fill)
+        .height(Length::Fixed(geometry.height))
+        .align_y(Alignment::Start),
+        space::Space::new().height(Length::Fixed(shadow_bottom)),
+    ]
+    .width(Fill)
+    .height(Fill);
+
+    let opacity_mask: Element<'_, Message> = if animation.sheet_opacity < 1.0 {
+        iced::widget::shader::Shader::new(opacity::SheetOpacityMask {
+            opacity: animation.sheet_opacity,
+        })
+        .width(Fill)
+        .height(Fill)
+        .into()
+    } else {
+        space::Space::new().width(Fill).height(Fill).into()
+    };
+
+    // The surface, shadows, and widgets are drawn before one final group-opacity operation.
+    // `opaque` captures pointer events; it does not change visual opacity.
+    let sheet_group = stack![sheet_surface, opaque(content_layer), opacity_mask]
+        .width(Length::Fixed(group_width))
+        .height(Length::Fixed(group_height));
+
     let positioned_sheet = column![
-        space::Space::new().height(Length::Fixed(geometry.top)),
-        opaque(sheet_contents),
+        space::Space::new().height(Length::Fixed(geometry.top - shadow_top)),
+        sheet_group,
         space::Space::new().height(Fill),
     ]
     .width(Fill)

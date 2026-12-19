@@ -75,6 +75,7 @@ mod tests {
             AnimationProgress {
                 backdrop: 1.0,
                 sheet: 1.0,
+                sheet_opacity: 1.0,
                 sheet_position: 1.0,
             },
             &config.layout,
@@ -94,6 +95,7 @@ mod tests {
             AnimationProgress {
                 backdrop: 0.0,
                 sheet: 0.0,
+                sheet_opacity: 0.0,
                 sheet_position: 0.0,
             },
             &config.layout,
@@ -104,6 +106,7 @@ mod tests {
             AnimationProgress {
                 backdrop: 1.0,
                 sheet: 1.0,
+                sheet_opacity: 1.0,
                 sheet_position: 1.0,
             },
             &config.layout,
@@ -128,6 +131,7 @@ mod tests {
             AnimationProgress {
                 backdrop: 1.0,
                 sheet: 1.0,
+                sheet_opacity: 1.0,
                 sheet_position: 1.0,
             },
             &config.layout,

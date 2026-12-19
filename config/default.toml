@@ -69,7 +69,6 @@ sheet_settle_start_scale = 0.95
 # Distância entre o centro inicial da folha e o centro da tela,
 # expressa como percentual da altura FINAL da folha.
 sheet_initial_vertical_offset_percent = 25.0
-content_follows_sheet_opacity = true
 
 [animation.curves]
 backdrop_fade = [0.215, 0.61, 0.355, 1.0]
