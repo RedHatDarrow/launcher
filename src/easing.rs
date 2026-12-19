@@ -49,9 +49,7 @@ impl CubicBezier {
 
     fn component(t: f32, p1: f32, p2: f32) -> f32 {
         let inverse = 1.0 - t;
-        3.0 * inverse * inverse * t * p1
-            + 3.0 * inverse * t * t * p2
-            + t * t * t
+        3.0 * inverse * inverse * t * p1 + 3.0 * inverse * t * t * p2 + t * t * t
     }
 }
 

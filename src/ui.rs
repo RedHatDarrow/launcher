@@ -1,14 +1,12 @@
 use iced::{
-    Alignment, Background, Border, Color, Element, Fill, Length, Shadow,
-    border,
+    Alignment, Background, Border, Color, Element, Fill, Length, Shadow, border,
     widget::{button, column, container, row, scrollable, space, text, text_input},
 };
 
 use crate::{
     Message,
     config::{
-        self, CardsUiConfig, IconsUiConfig, ListUiConfig, ModeSwitchConfig, TextColors,
-        UiConfig,
+        self, CardsUiConfig, IconsUiConfig, ListUiConfig, ModeSwitchConfig, TextColors, UiConfig,
     },
 };
 
@@ -55,18 +53,90 @@ impl DemoApp {
 /// Visual placeholders only. Real .desktop discovery, icons and launching are
 /// deliberately a separate next phase.
 pub const DEMO_APPS: &[DemoApp] = &[
-    DemoApp { name: "Browser", category: "Internet", glyph: "B", rgb: [0.18, 0.48, 0.86], description: "Web and browsing" },
-    DemoApp { name: "Files", category: "System", glyph: "F", rgb: [0.82, 0.62, 0.22], description: "Manage your files" },
-    DemoApp { name: "Terminal", category: "Development", glyph: ">_", rgb: [0.24, 0.30, 0.38], description: "Command line" },
-    DemoApp { name: "Editor", category: "Development", glyph: "E", rgb: [0.18, 0.55, 0.72], description: "Code and text" },
-    DemoApp { name: "Music", category: "Media", glyph: "M", rgb: [0.76, 0.28, 0.48], description: "Music library" },
-    DemoApp { name: "Photos", category: "Graphics", glyph: "P", rgb: [0.45, 0.38, 0.82], description: "Image collection" },
-    DemoApp { name: "Calendar", category: "Productivity", glyph: "31", rgb: [0.78, 0.31, 0.27], description: "Events and schedule" },
-    DemoApp { name: "Settings", category: "System", glyph: "S", rgb: [0.38, 0.43, 0.50], description: "System preferences" },
-    DemoApp { name: "Notes", category: "Productivity", glyph: "N", rgb: [0.73, 0.63, 0.28], description: "Quick notes" },
-    DemoApp { name: "Messages", category: "Communication", glyph: "M", rgb: [0.22, 0.62, 0.42], description: "Chats and messages" },
-    DemoApp { name: "Video", category: "Media", glyph: "▶", rgb: [0.30, 0.46, 0.72], description: "Video library" },
-    DemoApp { name: "Archive", category: "Utilities", glyph: "A", rgb: [0.42, 0.46, 0.50], description: "Compressed files" },
+    DemoApp {
+        name: "Browser",
+        category: "Internet",
+        glyph: "B",
+        rgb: [0.18, 0.48, 0.86],
+        description: "Web and browsing",
+    },
+    DemoApp {
+        name: "Files",
+        category: "System",
+        glyph: "F",
+        rgb: [0.82, 0.62, 0.22],
+        description: "Manage your files",
+    },
+    DemoApp {
+        name: "Terminal",
+        category: "Development",
+        glyph: ">_",
+        rgb: [0.24, 0.30, 0.38],
+        description: "Command line",
+    },
+    DemoApp {
+        name: "Editor",
+        category: "Development",
+        glyph: "E",
+        rgb: [0.18, 0.55, 0.72],
+        description: "Code and text",
+    },
+    DemoApp {
+        name: "Music",
+        category: "Media",
+        glyph: "M",
+        rgb: [0.76, 0.28, 0.48],
+        description: "Music library",
+    },
+    DemoApp {
+        name: "Photos",
+        category: "Graphics",
+        glyph: "P",
+        rgb: [0.45, 0.38, 0.82],
+        description: "Image collection",
+    },
+    DemoApp {
+        name: "Calendar",
+        category: "Productivity",
+        glyph: "31",
+        rgb: [0.78, 0.31, 0.27],
+        description: "Events and schedule",
+    },
+    DemoApp {
+        name: "Settings",
+        category: "System",
+        glyph: "S",
+        rgb: [0.38, 0.43, 0.50],
+        description: "System preferences",
+    },
+    DemoApp {
+        name: "Notes",
+        category: "Productivity",
+        glyph: "N",
+        rgb: [0.73, 0.63, 0.28],
+        description: "Quick notes",
+    },
+    DemoApp {
+        name: "Messages",
+        category: "Communication",
+        glyph: "M",
+        rgb: [0.22, 0.62, 0.42],
+        description: "Chats and messages",
+    },
+    DemoApp {
+        name: "Video",
+        category: "Media",
+        glyph: "▶",
+        rgb: [0.30, 0.46, 0.72],
+        description: "Video library",
+    },
+    DemoApp {
+        name: "Archive",
+        category: "Utilities",
+        glyph: "A",
+        rgb: [0.42, 0.46, 0.50],
+        description: "Compressed files",
+    },
 ];
 
 pub fn app_content<'a>(
@@ -201,40 +271,44 @@ fn mode_switch<'a>(
     let border_width = settings.border_width;
 
     let mode_button = |mode: ViewMode| {
-        button(text(mode.label(settings)).size(font_size).color(fade(text_primary, opacity)))
-            .on_press(Message::SetMode(mode))
-            .padding(padding)
-            .style(move |_theme, status| {
-                let (background, alpha) = if mode == active {
-                    (active_color, active_opacity)
-                } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-                    (hover_color, hover_opacity)
-                } else {
-                    (inactive_color, inactive_opacity)
-                };
+        button(
+            text(mode.label(settings))
+                .size(font_size)
+                .color(fade(text_primary, opacity)),
+        )
+        .on_press(Message::SetMode(mode))
+        .padding(padding)
+        .style(move |_theme, status| {
+            let (background, alpha) = if mode == active {
+                (active_color, active_opacity)
+            } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                (hover_color, hover_opacity)
+            } else {
+                (inactive_color, inactive_opacity)
+            };
 
-                button::Style {
-                    background: Some(Background::Color(Color::from_rgba(
-                        background.r,
-                        background.g,
-                        background.b,
-                        alpha * opacity,
-                    ))),
-                    text_color: fade(text_primary, opacity),
-                    border: Border {
-                        radius: border::Radius::from(radius),
-                        width: border_width,
-                        color: Color::from_rgba(
-                            border_color.r,
-                            border_color.g,
-                            border_color.b,
-                            border_opacity * opacity,
-                        ),
-                    },
-                    shadow: Shadow::default(),
-                    ..Default::default()
-                }
-            })
+            button::Style {
+                background: Some(Background::Color(Color::from_rgba(
+                    background.r,
+                    background.g,
+                    background.b,
+                    alpha * opacity,
+                ))),
+                text_color: fade(text_primary, opacity),
+                border: Border {
+                    radius: border::Radius::from(radius),
+                    width: border_width,
+                    color: Color::from_rgba(
+                        border_color.r,
+                        border_color.g,
+                        border_color.b,
+                        border_opacity * opacity,
+                    ),
+                },
+                shadow: Shadow::default(),
+                ..Default::default()
+            }
+        })
     };
 
     row![

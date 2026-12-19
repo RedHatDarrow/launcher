@@ -124,10 +124,7 @@ fn create_primary(
     }
 
     let listener = UnixListener::bind(&socket_path)?;
-    if let Err(error) = fs::set_permissions(
-        &socket_path,
-        fs::Permissions::from_mode(0o600),
-    ) {
+    if let Err(error) = fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600)) {
         let _ = fs::remove_file(&socket_path);
         return Err(error);
     }
@@ -216,23 +213,25 @@ fn request_stream() -> impl iced::futures::Stream<Item = ()> {
 
         let spawn_result = thread::Builder::new()
             .name("ali-glass-ipc".to_owned())
-            .spawn(move || loop {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-                        let mut command = [0; TOGGLE_COMMAND.len()];
+            .spawn(move || {
+                loop {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                            let mut command = [0; TOGGLE_COMMAND.len()];
 
-                        if stream.read_exact(&mut command).is_ok()
-                            && command.as_slice() == TOGGLE_COMMAND
-                            && output.try_send(()).is_err()
-                        {
+                            if stream.read_exact(&mut command).is_ok()
+                                && command.as_slice() == TOGGLE_COMMAND
+                                && output.try_send(()).is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(error) => {
+                            eprintln!("Ali Glass: single-instance listener stopped: {error}");
                             break;
                         }
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(error) => {
-                        eprintln!("Ali Glass: single-instance listener stopped: {error}");
-                        break;
                     }
                 }
             });
