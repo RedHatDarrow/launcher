@@ -22,3 +22,21 @@
 10. essa interface de amostra será de 3 tipos a escolha o usuário: ícones, cartões, e por fim, lista.
 
 Depois de terminarmos essa parte continuaremos.
+
+me envie apenas um arquivo zip contendo apenas os arquivos modificados. o arquivo zip deve manter a extrutura do projeto. aviso; a past DOC mudou para docs.
+
+$> tree
+.
+├── config
+├── docs
+├── src
+└── target
+    ├── debug
+    │   ├── build
+    │   └── incremental
+    └── release
+        ├── build
+        ├── examples
+        └── incremental
+
+12 directories
