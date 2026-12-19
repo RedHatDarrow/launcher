@@ -1,6 +1,7 @@
 mod animation;
 mod config;
 mod geometry;
+mod instance;
 mod scene;
 mod ui;
 
@@ -25,6 +26,12 @@ use scene::Backdrop;
 use ui::{DemoApp, ViewMode, app_content};
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let _instance_guard = match instance::acquire()? {
+        instance::AcquireResult::Primary(guard) => guard,
+        instance::AcquireResult::AlreadyRunning => return Ok(()),
+    };
+    _instance_guard.install()?;
+
     let config = AppConfig::load_or_create().unwrap_or_else(|error| {
         eprintln!("Ali Glass: {error}. Using embedded defaults without overwriting the config file.");
         AppConfig::defaults()
@@ -169,6 +176,7 @@ enum Message {
     SetMode(ViewMode),
     Close,
     EscapePressed,
+    ToggleRequested,
 }
 
 struct Launcher {
@@ -223,7 +231,7 @@ fn update(state: &mut Launcher, message: Message) -> Task<Message> {
         }
         Message::QueryChanged(query) => state.query = query,
         Message::SetMode(mode) => state.view_mode = mode,
-        Message::Close => return iced::exit(),
+        Message::Close | Message::ToggleRequested => return iced::exit(),
         Message::EscapePressed if state.config.launcher.close_on_escape => {
             return iced::exit();
         }
@@ -246,8 +254,9 @@ fn subscription(state: &Launcher) -> Subscription<Message> {
     // iced 0.14 exposes `listen_with` as a function-pointer callback. Keep
     // configuration-dependent behavior in `update`, not in this callback.
     let events = event::listen_with(map_event);
+    let instance = instance::subscription().map(|()| Message::ToggleRequested);
 
-    Subscription::batch([animation, events])
+    Subscription::batch([animation, events, instance])
 }
 
 

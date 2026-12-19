@@ -107,6 +107,38 @@ O aspecto pretendido é moderno, refinado, escuro/neutro, com transparência con
 8. **Separação de responsabilidades:** configuração, geometria, animação, renderização, interface, descoberta de aplicativos, organização e execução devem ficar em módulos com responsabilidades bem definidas.
 9. **Sem privilégios administrativos:** o programa deve funcionar como usuário normal e não deve solicitar `sudo` nem exigir instalação privilegiada para seu funcionamento normal.
 10. **Evolução incremental:** a estrutura deve permitir acrescentar a biblioteca real de aplicativos e o sistema de pastas sem reescrever a camada visual.
+11. **Instância única com comportamento toggle:** executar o programa deve abrir o launcher se não houver instância ativa; se já houver, a nova execução deve solicitar o fechamento da instância existente e encerrar sem criar outra interface.
+
+## 2.1 Execução em instância única (toggle)
+
+O Ali Glass DEVE se comportar como um launcher de instância única:
+
+1. A primeira execução adquire o mecanismo de instância única e abre a interface.
+2. Uma segunda execução do mesmo usuário envia uma solicitação `toggle` à instância ativa e termina sem abrir outra interface.
+3. Ao receber a solicitação, a instância ativa fecha de forma graciosa pelo fluxo de mensagens do Iced (`Task` de saída), em vez de ser encerrada abruptamente.
+4. Depois que a instância ativa terminar e liberar o endpoint, uma execução posterior deve abrir uma nova instância.
+5. O comportamento deve ser idêntico usando Layer Shell ou o fallback de janela.
+6. A ativação do toggle não deve depender de polling por quadro nem introduzir I/O no ciclo de renderização.
+
+### Transporte IPC de referência
+
+A implementação Linux deve usar um lock de arquivo e um socket Unix local no diretório apontado por `XDG_RUNTIME_DIR`:
+
+- arquivo de lock: `ali-glass.lock`, permissões `0600`;
+- o lock deve ser exclusivo, não bloqueante e mantido aberto durante toda a vida da instância principal;
+- a implementação de referência usa `fs2::FileExt::try_lock_exclusive`; o lock do kernel é liberado automaticamente quando o descritor é fechado, inclusive após crash;
+- o arquivo de lock é persistente no diretório de runtime e NÃO deve ser removido durante a limpeza normal;
+- nome do socket: `ali-glass.sock`;
+- permissões do socket: `0600`;
+- o diretório de runtime deve ser privado e pertencer ao usuário atual;
+- o comando IPC deve ser pequeno, definido e validado (atualmente `TOGGLE\n`);
+- a instância principal deve receber o comando em uma thread/worker e convertê-lo em uma mensagem do Iced;
+- não usar shell, processos auxiliares ou rede para implementar o toggle;
+- somente o processo que adquiriu o lock exclusivo pode recuperar/remover um socket obsoleto; antes de removê-lo, deve confirmar que o caminho é realmente um socket e pertence ao usuário; nunca remover arquivos comuns ou links simbólicos;
+- se o lock estiver ocupado, a segunda execução deve aguardar brevemente o socket ficar disponível e enviar o toggle; não deve remover nem substituir o endpoint ativo;
+- não recorrer silenciosamente a um socket global em `/tmp` se `XDG_RUNTIME_DIR` estiver ausente ou inseguro; apresentar erro claro.
+
+O endpoint IPC é interno e não é uma opção configurável pelo usuário nesta fase. A abstração deve permanecer isolada em um módulo próprio para permitir testes e eventual substituição do transporte.
 
 ---
 
@@ -147,7 +179,13 @@ O aspecto pretendido é moderno, refinado, escuro/neutro, com transparência con
 - `toml` para leitura do arquivo de configuração.
 - A desserialização deve ocorrer na inicialização, e não dentro do ciclo de renderização.
 
-## 3.4 Bibliotecas futuras para aplicativos e ícones
+## 3.4 Instância única
+
+- `fs2` 0.4.x para adquirir um lock exclusivo de arquivo no Linux sem implementar chamadas `unsafe` próprias.
+- O lock deve ser mantido durante toda a vida do processo principal; sua liberação é responsabilidade do fechamento do descritor e do kernel.
+- O socket Unix permanece responsável apenas pela comunicação do comando toggle.
+
+## 3.5 Bibliotecas futuras para aplicativos e ícones
 
 A escolha final das dependências da biblioteca de aplicativos pode ser feita na etapa de implementação, desde que respeite estes requisitos:
 
@@ -1004,7 +1042,20 @@ A versão completa só deve ser considerada alinhada a esta especificação quan
 - [ ] Em modo `layer_shell`, não abrir janela alternativa silenciosamente.
 - [ ] Em modo `window`, usar a janela configurada.
 
-## 15.2 Geometria
+## 15.2 Instância única (toggle)
+
+- [ ] Primeira execução adquire o socket privado em `XDG_RUNTIME_DIR` e abre a interface.
+- [ ] Segunda execução envia `TOGGLE\n` à instância ativa e termina sem abrir uma segunda interface.
+- [ ] A instância ativa fecha de forma graciosa ao receber o toggle.
+- [ ] Uma execução posterior, depois do fechamento completo, consegue abrir novamente.
+- [ ] O comportamento funciona tanto com Layer Shell quanto com fallback de janela.
+- [ ] O lock exclusivo e o socket têm permissões `0600`.
+- [ ] O arquivo de lock permanece no runtime dir; o lock do kernel é liberado no encerramento/crash.
+- [ ] O socket só é removido quando o processo adquiriu o lock e confirmou que é um socket pertencente ao usuário.
+- [ ] Socket obsoleto é recuperado sem corrida entre duas inicializações; arquivo comum ou symlink nunca é removido.
+- [ ] Não há polling nem operações de disco no ciclo de renderização para detectar o toggle.
+
+## 15.3 Geometria
 
 - [ ] Fundo cobre toda a saída.
 - [ ] Folha final centralizada.
@@ -1014,7 +1065,7 @@ A versão completa só deve ser considerada alinhada a esta especificação quan
 - [ ] Padding interno de 10% em cada borda por padrão.
 - [ ] Redimensionar a saída recalcula dimensões.
 
-## 15.3 Animação
+## 15.4 Animação
 
 - [ ] Fundo inicia com fade-in.
 - [ ] Folha começa 200 ms depois do início do fundo.
@@ -1026,7 +1077,7 @@ A versão completa só deve ser considerada alinhada a esta especificação quan
 - [ ] Conteúdo acompanha a opacidade da folha.
 - [ ] Movimento é baseado em tempo e não em número fixo de quadros.
 
-## 15.4 Visualização
+## 15.5 Visualização
 
 - [ ] Fundo translúcido neutro.
 - [ ] Folha com cantos superellipse suaves.
@@ -1037,7 +1088,7 @@ A versão completa só deve ser considerada alinhada a esta especificação quan
 - [ ] Pesquisa filtra os itens apresentados.
 - [ ] Layout respeita o padding virtual interno.
 
-## 15.5 Configuração
+## 15.6 Configuração
 
 - [ ] Primeira execução cria `config.toml` sem sobrescrever arquivo existente.
 - [ ] Caminho XDG é respeitado.
@@ -1046,7 +1097,7 @@ A versão completa só deve ser considerada alinhada a esta especificação quan
 - [ ] Alterar valores configuráveis não exige recompilar o programa.
 - [ ] Nenhum acesso a disco/desserialização TOML ocorre por frame.
 
-## 15.6 Biblioteca real
+## 15.7 Biblioteca real
 
 - [ ] Descoberta de `.desktop` nos diretórios XDG.
 - [ ] Ícones reais resolvidos pelo tema do sistema.
@@ -1159,9 +1210,11 @@ Ao continuar o projeto:
 |---|---|---|
 | 1.0 | 19/12/2026 | Primeira consolidação da visão, arquitetura, geometria, animações, aparência, configuração TOML, biblioteca de aplicativos, pastas, desempenho, segurança e critérios de aceitação. Inclui limite máximo aprovado de 3072 × 1728 logical px e deslocamento inicial de 25%. |
 | 1.1 | 19/12/2026 | Define a pasta `DOC/` para os documentos de referência e a convenção de snapshots numerados `NN_PROJECT_STATUS.md`; o status inicial é `01_PROJECT_STATUS.md`. |
+| 1.2 | 19/12/2026 | Define o comportamento de instância única: primeira execução abre; execuções subsequentes enviam toggle para fechar a instância ativa. Especifica IPC por socket Unix privado em `XDG_RUNTIME_DIR` e critérios de aceitação. |
+| 1.3 | 19/12/2026 | Refinamento de segurança da instância única: adiciona lock exclusivo de kernel via `fs2`, separa o lock persistente do socket IPC e define recuperação de socket obsoleto sem corrida entre inicializações concorrentes. |
 
 ---
 
 ## Resumo normativo
 
-O Ali Glass deve ser um lançador/biblioteca visual de aplicativos Linux, escrito em Rust, baseado em Iced + wgpu e integrado preferencialmente ao Hyprland via layer-shell. Deve apresentar um backdrop fullscreen translúcido e uma folha centralizada, com proporção da saída, dimensão de 80% limitada a 3072 × 1728 logical px, padding interno padrão de 10%, cantos superellipse e animação de entrada definida nesta especificação. Deve oferecer visualizações em ícones, cartões e lista, pesquisa e, na versão funcional completa, descoberta de aplicativos `.desktop`, ícones reais, execução segura, pastas/grupos criados e organizados pelo usuário e persistência da biblioteca. Os principais parâmetros devem ser lidos de `~/.config/ali-glass/config.toml` (respeitando XDG), carregados uma vez para estruturas Rust em memória e nunca consultados no ciclo de renderização.
+O Ali Glass deve ser um lançador/biblioteca visual de aplicativos Linux, escrito em Rust, baseado em Iced + wgpu e integrado preferencialmente ao Hyprland via layer-shell. Deve apresentar um backdrop fullscreen translúcido e uma folha centralizada, com proporção da saída, dimensão de 80% limitada a 3072 × 1728 logical px, padding interno padrão de 10%, cantos superellipse e animação de entrada definida nesta especificação. Deve oferecer visualizações em ícones, cartões e lista, pesquisa e, na versão funcional completa, descoberta de aplicativos `.desktop`, ícones reais, execução segura, pastas/grupos criados e organizados pelo usuário e persistência da biblioteca. O executável deve ter comportamento de instância única toggle: primeira execução abre e a segunda solicita o fechamento da instância ativa por IPC local. Os principais parâmetros devem ser lidos de `~/.config/ali-glass/config.toml` (respeitando XDG), carregados uma vez para estruturas Rust em memória e nunca consultados no ciclo de renderização.

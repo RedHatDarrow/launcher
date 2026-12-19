@@ -7,6 +7,7 @@ description = "GPU-accelerated, macOS-inspired application launcher for Hyprland
 license = "MIT"
 
 [dependencies]
+fs2 = "0.4.3"
 # Iced uses wgpu as its native GPU renderer. Keep the build Wayland-first.
 iced = { version = "0.14.0", default-features = false, features = [
     "wgpu",
