@@ -1,9 +1,9 @@
 # Ali Glass — Especificação do Projeto
 
 > **Tipo de documento:** especificação funcional, visual e técnica  
-> **Versão da especificação:** 2.1  
+> **Versão da especificação:** 3.0  
 > **Data:** 19/12/2026  
-> **Estado:** baseline de requisitos consolidada; decisões explicitamente pendentes estão marcadas como **A DEFINIR**.  
+> **Estado:** baseline normativa 3.0; arquitetura de composição por camadas aprovada. Detalhes de implementação e decisões de produto ainda pendentes estão marcados como **A DEFINIR**.  
 > **Idioma deste documento:** português (Brasil)
 
 ---
@@ -32,7 +32,7 @@ O estado real do desenvolvimento deve ser mantido em um segundo documento, separ
 Quando esse segundo documento existir, a IA DEVE ler **os dois**:
 
 1. `ALI_GLASS_SPEC.md` para saber o que o programa deve fazer;
-2. o arquivo `NN_PROJECT_STATUS.md` com o maior prefixo numérico para saber o que já foi feito e em que estado está. No momento desta versão, o snapshot mais recente é `09_PROJECT_STATUS.md`.
+2. o arquivo `NN_PROJECT_STATUS.md` com o maior prefixo numérico para saber o que já foi feito e em que estado está. O snapshot mais recente após a aprovação desta versão é `10_PROJECT_STATUS.md`. Antes de qualquer alteração de código, conferir se existe snapshot posterior no checkout real.
 
 Nunca se deve concluir que um requisito está implementado apenas porque aparece nesta especificação. A confirmação de implementação exige inspeção do código e/ou testes documentados no arquivo de estado.
 
@@ -140,6 +140,104 @@ A implementação Linux deve usar um lock de arquivo e um socket Unix local no d
 
 O endpoint IPC é interno e não é uma opção configurável pelo usuário nesta fase. A abstração deve permanecer isolada em um módulo próprio para permitir testes e eventual substituição do transporte.
 
+
+## 2.2 Arquitetura visual orientada a camadas
+
+A composição visual do Ali Glass DEVE ser concebida como uma **árvore ordenada de camadas e grupos**, e não como um único widget monolítico nem como um conjunto de retângulos cuja geometria dependa mutuamente.
+
+Uma camada representa uma unidade visual com identidade, propriedades e ciclo de vida próprios. Um grupo representa uma composição hierárquica de camadas que pode receber transformações ou efeitos aplicados ao resultado conjunto. Uma camada lógica NÃO implica, por si só, uma superfície Wayland, um widget Iced ou uma textura GPU exclusiva.
+
+A arquitetura DEVE distinguir explicitamente:
+
+- **camada lógica:** unidade visual independente e identificável;
+- **grupo de composição:** conjunto hierárquico de camadas tratado como uma unidade para transformações, recorte ou efeitos de grupo;
+- **primitiva/widget de desenho:** mecanismo concreto usado para desenhar uma camada;
+- **alvo de renderização GPU:** framebuffer ou textura onde uma ou mais camadas são desenhadas.
+
+Esses conceitos NÃO DEVEM ser tratados como sinônimos. A implementação deve permitir várias camadas lógicas desenhadas diretamente no mesmo alvo GPU quando isso for suficiente.
+
+### Regras fundamentais
+
+1. Cada camada DEVE ter propriedades visuais próprias e não depender dos detalhes internos de outra camada para desenhar-se.
+2. A ordem de composição DEVE ser explícita e determinística. A ordem de criação acidental dos widgets não deve ser a única fonte de verdade do z-order.
+3. Uma camada NÃO DEVE alterar acidentalmente opacidade, geometria, visibilidade, animação, recorte ou interação de outra camada.
+4. Transformações e efeitos de grupo PODEM ser herdados pelos descendentes, mas essa herança deve ser explícita e previsível.
+5. Camadas filhas DEVEM poder ter propriedades e animações locais que se somem às propriedades herdadas do grupo, segundo regras documentadas.
+6. Uma camada pode ser adicionada, removida, ocultada ou substituída sem exigir uma reescrita dos renderers das outras camadas.
+7. Novas camadas e grupos DEVEM poder ser acrescentados no futuro sem alterar o contrato fundamental do backdrop, da folha e do conteúdo.
+8. Nenhuma camada visual futura deve ser presumida como pertencente ao grupo de opacidade de entrada da folha; sua associação deve ser declarada.
+
+## 2.3 Propriedades comuns das camadas
+
+A arquitetura DEVE oferecer um modelo comum de propriedades, utilizando somente as propriedades que fizerem sentido para cada tipo de camada:
+
+- visibilidade/ativação;
+- opacidade local;
+- posição e sistema de coordenadas;
+- escala e demais transformações suportadas;
+- dimensões e limites visuais;
+- ordem de composição (z-order);
+- recorte/máscara, quando aplicável;
+- efeitos visuais, quando aplicáveis;
+- política de recebimento de eventos e hit-testing;
+- trilhas de animação associadas às propriedades animáveis.
+
+A presença de uma propriedade no modelo comum não obriga todas as camadas a implementá-la. Por exemplo, o backdrop cobre a saída inteira e não usa a geometria da folha; uma camada de tooltip pode usar posição e opacidade, mas não precisa de dimensões fixas configuradas pelo usuário.
+
+A opacidade local de uma camada e a opacidade de um grupo são conceitos distintos. A opacidade de grupo DEVE ser aplicada ao resultado já composto do grupo quando a semântica visual exigir uma única transparência para todos os seus descendentes. Não é equivalente a multiplicar separadamente a opacidade de cada filho, pois filhos sobrepostos ou semitransparentes podem produzir resultados diferentes.
+
+## 2.4 Árvore de camadas de referência
+
+A hierarquia lógica inicial aprovada é:
+
+```text
+SceneRoot
+├── BackdropLayer                         z-base
+├── SheetAssemblyGroup                    acima do backdrop
+│   ├── SheetSurfaceLayer                 superfície, borda, brilho e sombras
+│   └── ContentLayer                      conteúdo funcional da folha
+│       ├── HeaderLayer                   título, texto auxiliar, pesquisa e seletor
+│       └── PresentationLayer             exatamente um modo ativo
+│           ├── IconGrid
+│           ├── CardGrid
+│           └── ListView
+├── FolderOverlayGroup                    acima da folha/conteúdo
+│   ├── FolderSurfaceLayer
+│   └── FolderContentLayer
+└── GlobalOverlayRoot                     overlays futuros acima do conteúdo normal
+    ├── ContextMenuLayer
+    ├── DragPreviewLayer
+    ├── TooltipLayer
+    ├── DialogLayer
+    └── NotificationLayer
+```
+
+Essa árvore define responsabilidades e relações de composição, não exige que cada item seja uma textura ou um widget independente. `SheetAssemblyGroup` é um grupo de composição/transformação que contém a camada visual da folha e o conteúdo. `SheetSurfaceLayer` e `ContentLayer` continuam sendo camadas lógicas distintas, com propriedades locais independentes.
+
+`FolderOverlayGroup` fica acima da folha e do conteúdo na ordem de composição. Ele utiliza a geometria da folha como referência/âncora para posicionamento, mas possui visibilidade, opacidade e animação próprias. Não deve ser afetado automaticamente pelo fade de entrada da folha. A forma como uma pasta acompanha transformações de folha durante uma transição ainda ativa deve ser definida pelo compositor, sem acoplar sua animação local à animação da folha.
+
+Os elementos de `GlobalOverlayRoot` são pontos de extensão arquitetural. Não significa que menus, previews, tooltips, diálogos e notificações devam ser implementados agora. A prioridade exata entre esses overlays poderá ser refinada quando cada funcionalidade for especificada; sua ordem, contudo, deve ser centralizada e explícita.
+
+## 2.5 Separação entre camadas e recursos GPU
+
+A implementação DEVE priorizar composição direta no alvo existente quando não houver necessidade de isolar uma camada ou grupo.
+
+Uma textura intermediária/offscreen DEVE ser usada quando necessária para obter a semântica correta de um efeito aplicado ao resultado composto de um grupo, como opacidade pós-composição, blur de grupo, máscara ou outro efeito que não possa ser reproduzido corretamente por desenho direto.
+
+Regras obrigatórias:
+
+- NÃO alocar uma textura GPU por camada lógica por padrão.
+- NÃO alocar ou destruir texturas a cada frame de animação.
+- Reutilizar alvos intermediários enquanto tamanho, formato e dispositivo GPU permitirem.
+- Redimensionar/recriar recursos somente quando necessário, por exemplo após mudança de dimensão da saída ou perda do dispositivo.
+- Incluir nos limites do alvo intermediário todos os efeitos que ultrapassem a geometria-base, como sombras, glow e blur, sem recorte prematuro.
+- Limpar o alvo intermediário com transparência antes de desenhar o grupo isolado.
+- Manter o backdrop fora do alvo isolado da folha.
+- Evitar readback de pixels para a CPU.
+- Manter consistência de alpha premultiplicado e das operações de blending em toda a cadeia.
+
+A decisão de isolar uma camada/grupo deve ser motivada pela semântica visual ou por medição, não pela mera existência de uma camada lógica.
+
 ---
 
 # 3. Tecnologias e bibliotecas
@@ -199,75 +297,126 @@ A seleção das crates específicas para descoberta, leitura, resolução de íc
 
 ---
 
-# 4. Composição visual: fundo e folha
+# 4. Composição visual e arquitetura de camadas
 
-## 4.1 Duas camadas visuais
+## 4.1 Princípio geral de composição
 
-A interface deve ser composta por duas camadas visuais principais:
+O Ali Glass é uma cena visual composta por camadas independentes, ordenadas e potencialmente agrupadas. A composição inicial possui quatro níveis funcionais principais:
 
-1. **Fundo / backdrop:** cobre toda a tela do monitor-alvo, com cor neutra e transparência.
-2. **Folha / launcher sheet:** painel centralizado que contém a interface e os aplicativos.
+1. **BackdropLayer:** fundo fullscreen, atrás de todas as demais camadas.
+2. **SheetSurfaceLayer / SheetAssemblyGroup:** superfície visual da folha e grupo que organiza sua entrada.
+3. **ContentLayer:** cabeçalho e apresentação selecionada da biblioteca (ícones, cartões ou lista).
+4. **FolderOverlayGroup:** pasta/grupo aberto sobre a folha, formando um subgrupo visual.
 
-A separação é conceitual e visual. A implementação PODE desenhar as duas camadas dentro de uma única superfície Wayland fullscreen usando o renderer GPU. Não é obrigatório criar duas superfícies Wayland independentes. A solução de uma única superfície é preferível quando simplifica composição, sincronização e animação.
+A arquitetura também deve reservar um ponto de composição para overlays futuros, como menus de contexto, previews de arrastar e soltar, tooltips, diálogos e notificações.
 
-A folha e todo o seu conteúdo devem participar de um único grupo de opacidade. `Backdrop` e `SheetSurface` são elementos de cena separados: o primeiro desenha o fundo fora dos bounds reservados para a folha; o segundo desenha a superfície e as sombras dentro do grupo. Os widgets são desenhados sobre `SheetSurface`. Um desenho GPU final com blending de destino multiplica os canais RGBA premultiplicados já renderizados, limitado aos bounds da folha e de suas sombras. A operação ocorre no render pass existente do Iced, sem leitura de pixels pela CPU e sem criar uma textura offscreen. O widget de multiplicação deve ser o último elemento visual do grupo.
+A hierarquia de referência completa está na seção 2.4. Esta seção define o comportamento visual normativo de cada camada.
 
-## 4.2 Fundo / backdrop
+## 4.2 BackdropLayer — fundo fullscreen independente
 
-O fundo DEVE:
+O backdrop DEVE:
 
-- cobrir toda a área útil do monitor selecionado;
-- usar preto (`#000000`) com opacidade mínima, para cobrir a saída sem escurecer visivelmente o wallpaper/desktop;
-- preservar o máximo possível das cores e da luminosidade do conteúdo que está atrás da folha;
-- entrar com fade-in suave;
-- ficar atrás da folha;
-- receber clique fora da folha quando `close_on_backdrop_click = true`.
+- cobrir integralmente a área útil da saída selecionada, de uma borda à outra;
+- ser desenhado como uma camada independente da geometria, posição, escala, recorte e bounds da folha;
+- permanecer presente também na região que a folha ocupará, inclusive antes, durante e depois da animação de entrada;
+- usar preto (`#000000`) com opacidade mínima por padrão, preservando o máximo possível das cores e da luminosidade do desktop;
+- entrar com fade-in próprio, iniciado em `t = 0`;
+- permanecer atrás da folha, do conteúdo, das pastas e dos overlays;
+- receber clique fora das regiões interativas superiores quando `close_on_backdrop_click = true`.
 
 **Valores padrão de referência:**
 
 | Parâmetro | Valor |
 |---|---:|
 | Cor | `#000000` |
-| Opacidade | `0.01` (1% opaco / 99% transparente) |
-| Cobrir toda a saída | `true` |
+| Opacidade final | `0.01` (1% opaco / 99% transparente) |
+| Cobertura | toda a saída (`true`) |
 | Duração do fade-in | `750 ms` |
 
-A cor e a opacidade são aproximadas para atingir a intenção visual; não se deve afirmar que reproduzem exatamente o material ou a cor proprietária da Apple.
+A cobertura fullscreen NÃO PODE ser implementada excluindo-se a área atual, futura ou estimada da folha. O backdrop não deve ser dividido em faixas ao redor da folha como estratégia para evitar um efeito de composição. A geometria da folha não deve participar do cálculo dos limites do backdrop. Se a chave `[background].covers_output` for mantida no TOML, seu valor para o launcher padrão DEVE ser `true`; `false` não pode reativar a exclusão da região da folha.
 
-A paleta padrão é uma variante de vidro cinza-claro: a folha usa `#e4e7eC` com opacidade `0.95`, texto escuro e superfícies internas brancas em alphas moderados. O backdrop fullscreen usa preto (`#000000`) com opacidade `0.01` (99% transparente), evitando clarear ou escurecer perceptivelmente o desktop. Os valores hexadecimais e alphas são aproximações estáticas do Ali Glass, não valores oficiais publicados pela Apple ou pelo Cutefish. A Apple documenta `NSVisualEffectView` como um material semântico cuja aparência depende do material, modo de composição e configurações do sistema. O Cutefish documenta blur de backdrop no compositor e tint aplicado pela superfície cliente.
+A opacidade do backdrop é calculada somente a partir de sua própria opacidade configurada e de sua própria trilha de animação. O fade, a escala, o deslocamento, a opacidade e os efeitos da folha NÃO DEVEM modificar o alpha nem a cor do backdrop.
 
-Referências de implementação visual:
-- [Apple — NSVisualEffectView](https://developer.apple.com/documentation/appkit/nsvisualeffectview)
-- [Apple — Human Interface Guidelines: Materials](https://developer.apple.com/design/human-interface-guidelines/materials)
-- [Cutefish — Architecture](https://cutefish.org/docs/architecture/)
-- [Cutefish — novidades de novembro de 2026](https://cutefish.org/blog/whats-new-november-2026/)
+A cor e a opacidade são aproximações visuais; não se deve afirmar que reproduzem exatamente materiais proprietários da Apple ou de outro produto. Cor/alpha sozinhos não implementam blur nem vibrancy.
 
-O backdrop e a folha têm animações independentes. A área coberta pela folha e por suas sombras fica fora do retângulo de desenho do backdrop; isso impede que o passe de opacidade da folha modifique a transparência do backdrop. A folha, com opacidade configurada `0.95`, é quase opaca; o efeito de vidro vem principalmente do acabamento da superfície, bordas, brilho, sombras e, quando disponível, blur do conteúdo por trás dela via regra de layer do Hyprland. Cor/alpha sozinhos não implementam blur nem vibrancy.
+O lançador DEVE continuar utilizável sem blur ou vibrancy do compositor. A integração opcional com Hyprland continua documentada na seção 7.9. O blur do compositor deve ser filtrado por alpha para não borrar a região de backdrop com opacidade de 1%; a folha, com opacidade final de 95%, permanece elegível ao blur.
 
-O lançador DEVE continuar utilizável sem blur ou vibrancy do compositor. A integração com Hyprland é uma melhoria visual opcional, documentada na seção 7.9. O blur deve ser filtrado por alpha para não borrar a região do backdrop com opacidade de 1%; a folha, com opacidade de 95%, permanece elegível ao blur.
+## 4.3 SheetSurfaceLayer — superfície da folha
 
-## 4.3 Folha / launcher sheet
+A camada da superfície DEVE:
 
-A folha DEVE:
-
-- aparecer centralizada na tela ao final da animação;
-- ter aspecto de painel flutuante;
-- ter cantos arredondados contínuos;
-- permitir fundo/superfície com leve transparência;
-- conter todos os controles da biblioteca dentro de sua área interna;
-- crescer a partir de uma escala inicial menor, com deslocamento vertical, conforme a seção de animação.
+- desenhar a superfície visual da folha;
+- possuir cor, opacidade final, borda, forma, brilho, sombras e efeitos próprios;
+- usar a geometria calculada para a folha, sem determinar os limites do backdrop;
+- participar do `SheetAssemblyGroup` durante a animação de entrada padrão;
+- poder receber animações locais no futuro sem exigir alterações no renderer de conteúdo.
 
 **Valores padrão de referência:**
 
 | Parâmetro | Valor |
 |---|---:|
 | Cor | `#e4e7eC` |
-| Opacidade | `0.95` |
+| Opacidade final | `0.95` |
 | Borda | `#FFFFFF` |
 | Opacidade da borda | `0.72` |
 | Espessura da borda | `1.2` logical px |
 
-## 4.4 Cantos arredondados e superellipse
+Os requisitos de superellipse, sombra e brilho definidos nas seções 4.6 e 4.7 permanecem aplicáveis à superfície da folha.
+
+## 4.4 SheetAssemblyGroup — composição e entrada da folha
+
+`SheetAssemblyGroup` é um grupo de composição que organiza a superfície e o conteúdo da folha. Ele não substitui a identidade lógica das camadas descendentes.
+
+Na abertura padrão:
+
+- o grupo recebe a escala e o deslocamento definidos na seção 6;
+- o grupo recebe uma única opacidade pós-composição;
+- a superfície e o conteúdo são desenhados primeiro com suas aparências locais normais;
+- o resultado conjunto é composto sobre o backdrop;
+- o backdrop não faz parte do grupo nem do alvo intermediário usado para isolar a folha.
+
+A animação de entrada padrão deve manter a experiência existente: superfície, cabeçalho, controles e apresentação aparecem conjuntamente como um grupo, com escala, posição e opacidade sincronizadas conforme a seção 6. Isso NÃO impede animações locais independentes nas camadas descendentes. Uma animação local pode ser adicionada a título, pesquisa, seletor ou apresentação sem alterar as trilhas do backdrop ou da superfície; a composição deve respeitar tanto o efeito herdado do grupo quanto o efeito local.
+
+A opacidade do grupo deve ser aplicada ao resultado já composto de `SheetSurfaceLayer` e `ContentLayer`. A semântica NÃO DEVE ser simulada multiplicando separadamente o alpha de cada widget ou filho, pois elementos sobrepostos ou semitransparentes podem gerar resultado diferente.
+
+## 4.5 ContentLayer — conteúdo independente do renderer
+
+O conteúdo da folha é uma camada lógica distinta da superfície. Deve poder ser reorganizado, substituído e animado sem modificar o código responsável por desenhar a superfície, as sombras ou o backdrop.
+
+A estrutura interna de referência é:
+
+```text
+ContentLayer
+├── HeaderLayer
+│   ├── Title
+│   ├── Subtitle / AuxiliaryText
+│   ├── Search
+│   └── ViewModeSwitch
+└── PresentationLayer
+    ├── IconGrid
+    ├── CardGrid
+    └── ListView
+```
+
+### HeaderLayer e título
+
+O título NÃO deve ser implementado dentro do renderer exclusivo de ícones, cartões ou lista. Deve pertencer a `HeaderLayer`, que é comum aos três modos.
+
+Título, subtítulo, campo de pesquisa e seletor de modo podem ter propriedades e trilhas de animação locais. Isso permite alterar a apresentação ativa sem reconstruir ou duplicar o cabeçalho. A presença e o posicionamento exatos de cada controle continuam sujeitos aos requisitos da seção 7, mas sua separação arquitetural está aprovada.
+
+### PresentationLayer
+
+`PresentationLayer` representa o modo de organização atualmente selecionado. Exatamente um dos renderers abaixo deve estar ativo por vez:
+
+- `IconGrid` — modo Ícones (`icons`);
+- `CardGrid` — modo Cartões (`cards`);
+- `ListView` — modo Lista (`list`).
+
+A troca de modo NÃO deve modificar a biblioteca, IDs, ordem, associação a pastas nem os dados subjacentes. O renderer ativo pode possuir layout, dimensões, espaçamentos e animação local próprios. Os três modos devem consumir o mesmo modelo de conteúdo e não manter cópias divergentes da biblioteca.
+
+O conteúdo deve permanecer recortado à área útil da folha, salvo elementos cuja expansão para fora da folha seja explicitamente definida como overlay. Um renderer não deve desenhar por cima de `FolderOverlayGroup` ou dos overlays globais.
+
+## 4.6 Cantos arredondados e superellipse
 
 O usuário solicitou um arredondamento semelhante ao usado pelo macOS atual.
 
@@ -288,7 +437,7 @@ O raio efetivo deve ser limitado ao intervalo configurado e nunca exceder metade
 
 **Limitação importante:** não se deve alegar que esse cálculo é o algoritmo proprietário exato da Apple. A função de canto contínuo e os shaders internos do macOS não são uma API aberta do projeto. O Ali Glass deve oferecer uma aproximação própria, visualmente consistente e configurável.
 
-## 4.5 Sombra e brilho de borda
+## 4.7 Sombra e brilho de borda
 
 A folha deve possuir sombra suave em múltiplas camadas, sem contorno excessivamente forte.
 
@@ -317,7 +466,90 @@ O brilho superior é configurável:
 | Início horizontal | `0.12` da largura |
 | Fim horizontal | `0.88` da largura |
 
----
+Sombras e brilho pertencem à composição visual da superfície da folha e DEVEM participar da opacidade de grupo de `SheetAssemblyGroup`. Seus limites devem ser incluídos no alvo intermediário quando o grupo for isolado.
+
+## 4.8 FolderOverlayGroup — pastas e grupos sobre a folha
+
+Quando o usuário abrir uma pasta/grupo de aplicativos, o Ali Glass DEVE apresentá-la como uma composição sobreposta à folha principal, criando uma sensação visual de subgrupo.
+
+A pasta aberta:
+
+- deve ser desenhada acima de `SheetSurfaceLayer` e `ContentLayer`;
+- deve possuir superfície e conteúdo próprios;
+- deve possuir visibilidade, opacidade, geometria e trilhas de animação independentes;
+- deve usar a geometria da folha como referência/âncora para posicionamento;
+- deve receber prioridade de composição e hit-testing sobre o conteúdo principal nas regiões que cobrir;
+- não deve provocar, por si só, novo fade ou transformação do backdrop;
+- não deve ser incluída automaticamente na opacidade de entrada de `SheetAssemblyGroup`;
+- deve permitir que a folha permaneça visualmente reconhecível atrás dela, salvo efeito adicional explicitamente aprovado.
+
+O grupo da pasta pode ser isolado em alvo GPU próprio quando sua opacidade ou outro efeito de grupo exigir isso. Tal isolamento não é obrigatório apenas por existir uma pasta.
+
+O comportamento de abertura/fechamento, dimensões, miniatura, limite de itens, rolagem e outras regras de produto continua sujeito à seção 9. Pastas aninhadas permanecem **A DEFINIR**; a existência de grupos de composição na engine não aprova, por si só, pastas aninhadas na biblioteca.
+
+## 4.9 GlobalOverlayRoot e camadas futuras
+
+A arquitetura DEVE admitir novas camadas acima da folha e das pastas sem reorganizar o compositor inteiro. Entre as extensões previstas estão:
+
+- menus de contexto;
+- preview de drag-and-drop;
+- tooltips;
+- diálogos e confirmações;
+- notificações;
+- outros elementos transitórios que venham a ser aprovados.
+
+Esses elementos são pontos de extensão, não requisitos de implementação imediata. Cada camada futura deve declarar seu grupo, ordem, política de interação, sistema de coordenadas e regras de herança de propriedades. A ordem entre tipos de overlay deve ser explícita e centralizada, nunca dependente de uma sequência incidental de chamadas `view()`.
+
+## 4.10 Composição GPU e opacidade de grupo
+
+A composição deve respeitar esta ordem conceitual:
+
+1. desenhar `BackdropLayer` diretamente sobre a área de saída inteira, com seu alpha atual;
+2. desenhar `SheetSurfaceLayer` e `ContentLayer` em um alvo transparente isolado quando a opacidade de `SheetAssemblyGroup` precisar ser aplicada pós-composição;
+3. aplicar uma única vez a opacidade do grupo ao resultado combinado da superfície, conteúdo, bordas, brilho e sombras;
+4. compor o resultado da folha sobre o backdrop;
+5. desenhar `FolderOverlayGroup` e os overlays globais segundo o z-order explícito.
+
+O alvo intermediário da folha NÃO deve conter pixels do backdrop. Deve ser limpo para transparência antes de desenhar a superfície e o conteúdo. A textura composta deve conservar alpha correto e usar blending compatível com alpha premultiplicado.
+
+A operação de opacidade de grupo deve multiplicar o resultado premultiplicado do grupo, incluindo seu alpha, pelo progresso de grupo e então compô-lo sobre o destino. Não deve multiplicar o framebuffer de destino sob a folha. Em termos conceituais, o resultado é a folha já composta com alpha de grupo sobre o backdrop:
+
+\[
+C_{final}=\alpha_g C_g+(1-\alpha_g)C_b
+\]
+
+onde `C_g` representa a cor já composta do grupo da folha, `\alpha_g` sua opacidade efetiva incluindo o alpha interno, e `C_b` o resultado que já contém o backdrop e a área de trabalho subjacente.
+
+Requisitos obrigatórios:
+
+- o backdrop fullscreen deve continuar cobrindo a região da futura folha;
+- o backdrop deve continuar visível quando a opacidade da folha for zero;
+- alterar a opacidade da folha não pode alterar pixels do backdrop fora do resultado da folha;
+- a opacidade da folha deve ser aplicada depois da composição de todos os seus descendentes que pertençam ao grupo;
+- sombras e outros efeitos que ultrapassem o retângulo-base devem estar dentro dos limites isolados;
+- não fazer readback de pixels para CPU;
+- não alocar uma nova textura a cada frame;
+- a implementação pode usar alvos reutilizáveis e recursos auxiliares conforme a API do Iced/wgpu exigir.
+
+A estratégia da versão 2.1 — desenhar o backdrop em quatro regiões que excluem os bounds da folha e multiplicar o framebuffer de destino dentro desses bounds — fica **substituída e não é permitida** pela versão 3.0. A implementação deve usar composição isolada do grupo sempre que a opacidade pós-composição for necessária.
+
+## 4.11 Superfície Wayland e camadas internas
+
+A separação em camadas é interna à cena gráfica. Não exige uma superfície Wayland separada para cada camada. A preferência continua sendo uma única superfície fullscreen transparente, com as camadas compostas internamente pelo renderer Iced/wgpu.
+
+A criação de superfícies Wayland independentes só pode ser considerada se existir requisito funcional concreto e uma justificativa técnica; não deve ser consequência automática da arquitetura em camadas.
+
+## 4.12 Interação e prioridade de eventos
+
+A ordem visual deve ser refletida pela política de hit-testing:
+
+1. overlays globais visíveis e interativos têm prioridade sobre as camadas abaixo;
+2. uma pasta aberta recebe eventos nas regiões que cobre;
+3. o conteúdo principal recebe eventos nas regiões não cobertas pela pasta;
+4. a folha recebe eventos nas regiões de sua superfície que não pertençam a um descendente interativo;
+5. o backdrop recebe cliques fora das regiões superiores quando o fechamento por clique estiver habilitado.
+
+Uma camada visualmente acima não pode permitir que cliques atravessem para itens inferiores, exceto quando declarar explicitamente uma região transparente a eventos. A captura exclusiva de teclado continua sendo controlada pelo backend/layer-shell, não pela opacidade visual.
 
 # 5. Geometria, tamanho e monitor
 
@@ -397,28 +629,52 @@ Portanto, a área útil de conteúdo corresponde inicialmente a cerca de 80% da 
 
 # 6. Animações
 
-As animações de abertura são parte central da experiência. Devem ser suaves, temporizadas e independentes da taxa de quadros.
+As animações são propriedades temporais aplicadas a camadas, componentes ou grupos. **Uma animação não é uma camada visual** e não deve ser confundida com a árvore de composição. O sistema de animação calcula valores; o compositor aplica esses valores às camadas correspondentes.
 
-## 6.1 Princípio de temporização
+## 6.1 Princípio de temporização e independência
 
-- A animação deve usar tempo decorrido real (`Instant` ou mecanismo equivalente), não contagem fixa de quadros.
-- Deve acompanhar o ciclo de frames do Iced/compositor.
+- As animações DEVEM usar tempo decorrido real (`Instant` ou mecanismo equivalente), não contagem fixa de quadros.
+- Devem acompanhar o ciclo de frames do Iced/compositor.
 - A duração deve permanecer consistente em monitores de 60, 120, 144 Hz ou outras taxas suportadas.
 - Não usar `sleep`, temporizadores bloqueantes nem loops ocupados para animar.
+- Cada animação deve identificar explicitamente a camada/componente ou grupo-alvo e a propriedade animada.
+- Uma animação não deve modificar o progresso de outra, salvo quando uma sequência ou dependência temporal for declarada explicitamente.
+- O mesmo relógio monotônico pode alimentar várias trilhas independentes; compartilhar o relógio não significa compartilhar progresso, duração, curva ou valor.
+- A arquitetura deve admitir animações simultâneas, atrasadas, sequenciais e reversíveis, sem obrigar todas as camadas a iniciar ou terminar juntas.
 
-## 6.2 Fundo
+### Propriedades animáveis
 
-- O fundo começa a surgir em `t = 0`.
+O sistema deve permitir trilhas para propriedades como opacidade, posição, escala, dimensões, blur/intensidade de efeito e outras propriedades interpoláveis que venham a ser aprovadas. Nem toda camada precisa expor todas as propriedades.
+
+Uma camada filha recebe as transformações herdadas de seus grupos ancestrais e pode aplicar transformações locais adicionais. A ordem de composição das transformações deve ser definida e testada de maneira determinística. A opacidade local e a opacidade de grupo devem seguir a semântica da seção 2.3 e da seção 4.10.
+
+### Animações de grupo e de filhos
+
+O sistema DEVE suportar ambos os casos:
+
+- **animação de grupo:** afeta o resultado combinado do grupo, por exemplo a entrada padrão de `SheetAssemblyGroup`;
+- **animação local:** afeta somente uma camada descendente, por exemplo o título ou a apresentação.
+
+As duas podem coexistir. O efeito final deve resultar da composição previsível entre propriedades herdadas e locais, e não de alterações imperativas ou duplicadas nos widgets.
+
+## 6.2 BackdropLayer
+
+- A animação do backdrop começa em `t = 0`.
 - Deve fazer fade de transparência zero até a opacidade configurada.
 - Duração padrão: `750 ms`.
+- Sua curva, duração e opacidade são independentes da folha e das demais camadas.
+- O backdrop deve completar seu fade em toda a saída, inclusive sob a área onde a folha será apresentada.
 
-## 6.3 Folha
+## 6.3 SheetAssemblyGroup — crescimento e posição
 
-- A animação da folha começa aproximadamente **250 ms depois** do início da animação do fundo.
+- A entrada padrão da folha começa aproximadamente **250 ms depois** do início da animação do backdrop.
 - Duração padrão do crescimento: `500 ms`.
-- Escala inicial: `85%` da largura e altura finais.
+- Escala inicial: `85%` do tamanho final.
 - Escala final: `100%`.
-- Curva padrão da escala e da posição: `[0.85, 0.09, 0.15, 0.91]`; a curva do fundo é independente.
+- Curva padrão de escala e posição: `[0.85, 0.09, 0.15, 0.91]`.
+- A escala horizontal e vertical deve evoluir proporcionalmente, sem deformar o painel.
+
+O grupo afeta a superfície e o conteúdo da folha. Isso é uma animação de grupo deliberada para a entrada padrão, não uma dependência estrutural que impeça animações locais em título, pesquisa, seletor ou apresentação.
 
 ## 6.4 Deslocamento vertical — requisito aprovado
 
@@ -435,36 +691,49 @@ Sequência obrigatória:
 
 O deslocamento NÃO é 25% da altura atual animada; é 25% da altura final da folha. Isso mantém a distância de deslocamento consistente durante a expansão.
 
-A escala horizontal e vertical deve evoluir proporcionalmente, sem deformar o painel.
+## 6.5 Opacidade pós-composição do SheetAssemblyGroup
 
-## 6.5 Opacidade do grupo da folha
+A superfície, o conteúdo, as bordas, o brilho e as sombras que pertencem a `SheetAssemblyGroup` DEVEM receber uma única opacidade de grupo, aplicada depois que todos esses elementos tiverem sido desenhados e compostos entre si.
 
-A folha, o conteúdo, as bordas, o brilho e as sombras DEVEM receber uma única opacidade de grupo, aplicada depois que todos esses elementos tiverem sido desenhados.
+- Os descendentes devem ser desenhados com suas opacidades visuais locais normais; não animar individualmente o alpha de textos, ícones, controles ou superfícies para simular o fade de grupo.
+- A opacidade configurada em `[sheet].opacity` continua sendo a opacidade visual final da superfície. O multiplicador de entrada do grupo chega a `1.0` e não substitui esse valor.
+- Na animação padrão, o progresso da opacidade do grupo começa em `0.0` quando a entrada da folha começa e chega a `1.0` ao final.
+- Por compatibilidade com a experiência aprovada na versão 2.1, a trilha padrão de opacidade usa exatamente o mesmo progresso e a mesma curva Bézier de `sheet_scale`; não existe um segundo fade independente na configuração padrão.
+- A arquitetura 3.0 permite, futuramente, curvas locais independentes nos descendentes e outros grupos, sem quebrar a trilha padrão de entrada da folha.
+- A opacidade do grupo deve ser aplicada a um resultado isolado e transparente, conforme a seção 4.10. O backdrop nunca pode estar dentro desse resultado isolado.
+- A textura intermediária pode ser reutilizada e deve cobrir a folha e todos os efeitos que ultrapassem seus limites-base.
+- A operação não deve fazer I/O, readback de pixels para CPU nem alocação de textura por frame.
+- `opaque()` do Iced pode continuar sendo usado para capturar eventos do mouse; não é mecanismo de opacidade visual.
 
-- O conteúdo deve ser desenhado com suas opacidades visuais normais; não animar individualmente o alpha de textos, ícones, controles ou superfícies internas.
-- A cor da folha e os elementos internos são compostos primeiro no framebuffer da superfície Wayland.
-- `SheetSurface`, conteúdo, bordas, brilho e sombras são desenhados dentro do grupo, depois do backdrop e antes do desenho de multiplicação.
-- Um único desenho GPU final, usando blending de destino, multiplica os canais RGBA premultiplicados do grupo pelo progresso de opacidade da folha.
-- A opacidade do grupo começa em `0.0` quando a animação da folha começa e chega a `1.0` ao final.
-- O progresso de opacidade usa exatamente a mesma curva Bézier configurada em `sheet_scale`, sem segundo fade, reset, fade-out ou curva independente.
-- A opacidade configurada em `[sheet].opacity` continua sendo a opacidade visual final da superfície; o multiplicador de grupo chega a `1.0` e não substitui esse valor.
-- O desenho de multiplicação deve cobrir os limites da folha e de todas as sombras configuradas. O backdrop não deve estar presente nesses limites durante o passe, para que a opacidade da folha não altere a animação independente do fundo.
-- O desenho de multiplicação deve ser executado depois da folha e de todo o conteúdo, sem I/O, readback de pixels para CPU ou alocação de textura por frame.
-- `opaque()` do Iced pode continuar sendo usado para capturar eventos do mouse; ele NÃO é um mecanismo de opacidade visual.
+O mecanismo da versão 2.1 que multiplicava os pixels do framebuffer de destino nos bounds da folha está substituído. A versão 3.0 exige a semântica de grupo isolado, para que o backdrop permaneça visível por baixo durante todo o fade.
 
-O legado `content_follows_sheet_opacity` pode ser aceito silenciosamente ao carregar configurações antigas, mas é ignorado e não aparece no template padrão. A opacidade de grupo é sempre aplicada.
+## 6.6 HeaderLayer e PresentationLayer
 
-## 6.6 Valores e curvas configuráveis
+`HeaderLayer` e `PresentationLayer` DEVEM poder ter animações locais independentes, como fade, deslocamento, escala ou entrada escalonada. Título, subtítulo, pesquisa e seletor podem receber trilhas separadas se isso for desejado.
 
-A configuração deve permitir definir uma curva Bézier cúbica independente para cada propriedade animada:
+A versão 3.0 não aprova timings, curvas ou sequências específicas para esses elementos. Enquanto não houver decisão de UX, eles apenas participam da animação de entrada herdada de `SheetAssemblyGroup`, sem uma animação local adicional obrigatória.
 
-- `backdrop_fade`: opacidade do fundo;
-- `sheet_scale`: crescimento da folha;
-- `sheet_position`: deslocamento/assentamento vertical da folha.
+A troca entre Ícones, Cartões e Lista pode futuramente ter transição própria, mas a animação da troca de modo não deve reiniciar o backdrop nem a animação de entrada da folha.
+
+## 6.7 FolderOverlayGroup e overlays futuros
+
+A abertura e o fechamento de uma pasta devem usar trilhas próprias, independentes das animações já concluídas do backdrop e da folha. Abrir uma pasta não deve reiniciar o fade do backdrop, o crescimento da folha ou a opacidade de entrada do grupo principal.
+
+A arquitetura deve permitir animar a superfície da pasta e seu conteúdo como um grupo, além de aplicar animações locais a elementos internos. Menus, previews, tooltips, diálogos e notificações também poderão ter trilhas independentes.
+
+Os valores, curvas, duração e sequência de abertura/fechamento de pastas e desses overlays permanecem **A DEFINIR**. Não inventar valores padrão nem considerar essas animações implementadas.
+
+## 6.8 Valores e curvas configuráveis
+
+A configuração deve permitir definir uma curva Bézier cúbica independente para cada propriedade animada. As curvas atualmente aprovadas são:
+
+- `backdrop_fade`: opacidade do backdrop;
+- `sheet_scale`: escala de `SheetAssemblyGroup`;
+- `sheet_position`: deslocamento/assentamento vertical de `SheetAssemblyGroup`.
 
 Cada curva é uma lista de quatro números no formato `[x1, y1, x2, y2]`, correspondentes aos dois pontos de controle da curva cúbica CSS. Os valores `x1` e `x2` DEVEM estar entre `0.0` e `1.0`; `y1` e `y2` PODEM sair do intervalo `0.0..1.0` para produzir overshoot, mas nesta versão DEVEM permanecer entre `-2.0` e `2.0` para limitar resultados extremos.
 
-O programa DEVE implementar uma função genérica de cubic Bézier e calcular `y` para o tempo normalizado `x`, invertendo o componente `x` para encontrar o parâmetro da curva. A curva deve ser calculada a partir dos valores já carregados em memória; não deve haver leitura de TOML nem desserialização no ciclo de renderização. A avaliação deve ser determinística e suficientemente precisa para animação em tempo real.
+O programa DEVE implementar uma função genérica de cubic Bézier e calcular `y` para o tempo normalizado `x`, invertendo o componente `x` para encontrar o parâmetro da curva. A avaliação deve ser determinística e suficientemente precisa para animação em tempo real.
 
 Curvas padrão:
 
@@ -474,36 +743,38 @@ Curvas padrão:
 
 O usuário deve poder copiar os quatro valores de um editor de curvas e alterar qualquer propriedade animada sem modificar o código Rust. Editor sugerido: [Easing Wizard](https://easingwizard.com/).
 
-A configuração também deve permitir alterar:
+A configuração deve continuar permitindo alterar:
 
-- duração do fade do fundo;
-- atraso antes da folha;
+- duração do fade do backdrop;
+- atraso antes da entrada da folha;
 - duração do crescimento;
 - escala inicial;
 - escala em que começa o assentamento/centralização;
-- deslocamento vertical inicial em percentual;
-- opacidade única pós-composição do grupo da folha, aplicada por um desenho GPU final com blending de destino.
+- deslocamento vertical inicial em percentual.
 
-## 6.7 Animação de fechamento
+O schema deve ser extensível para curvas e parâmetros nomeados por camada/componente/grupo. Essa extensibilidade não obriga a implementar imediatamente uma chave TOML para cada possível propriedade. A forma final de `[animation.layers.*]` ou estrutura equivalente pode ser definida durante a implementação, preservando compatibilidade com as chaves atuais.
 
-O comportamento exato de fechamento animado ainda está **A DEFINIR**. A abertura definida acima é obrigatória. Como padrão de UX, recomenda-se uma animação curta de saída coerente com a abertura, mas a duração, direção e possibilidade de desativá-la devem ser confirmadas antes de se tornarem requisito rígido.
+## 6.9 Animação de fechamento
 
----
+O comportamento exato de fechamento animado ainda está **A DEFINIR**. A abertura definida acima é obrigatória. Como padrão de UX, recomenda-se uma animação curta de saída coerente com a abertura, mas duração, direção, reversão e possibilidade de desativá-la precisam ser confirmadas antes de se tornarem requisitos rígidos.
 
 # 7. Interface e modos de apresentação
 
-## 7.1 Estrutura da folha
+## 7.1 Estrutura da folha e separação do conteúdo
 
-A composição principal deve reservar espaço para:
+A folha deve reservar espaço interno para:
 
-1. cabeçalho/título;
-2. subtítulo ou texto auxiliar;
-3. seletor de modo de visualização;
-4. campo de pesquisa;
-5. área rolável com aplicativos e pastas;
-6. estado vazio quando a pesquisa não encontrar resultados.
+1. `HeaderLayer`: título, texto auxiliar/subtítulo, pesquisa e seletor de modo, conforme a configuração da interface;
+2. `PresentationLayer`: área rolável que apresenta a biblioteca no modo Ícones, Cartões ou Lista;
+3. estados auxiliares, incluindo estado vazio e feedback de operação.
 
-A ordem e espaçamento devem ser configuráveis quando fizer sentido.
+O cabeçalho é comum aos três modos e não pode ser duplicado dentro dos renderers de apresentação. O título pertence ao cabeçalho, não ao renderer de ícones, cartões ou lista. O cabeçalho e a apresentação são componentes/camadas lógicas distintas e podem receber animações locais próprias.
+
+A troca entre modos deve substituir somente o renderer ativo de `PresentationLayer`. Não deve recriar ou alterar o cabeçalho, a organização da biblioteca ou os dados subjacentes.
+
+A pasta aberta é desenhada em `FolderOverlayGroup`, acima do conjunto folha/conteúdo, e não como um painel inserido dentro do fluxo rolável da apresentação principal. Os detalhes visuais e comportamentais da pasta são definidos na seção 9.
+
+A ordem e o espaçamento internos devem ser configuráveis quando fizer sentido. O conteúdo normal deve respeitar a área útil e o padding virtual da folha; overlays explicitamente destinados a ultrapassar seus limites devem ser compostos em seus próprios grupos.
 
 ## 7.2 Três modos obrigatórios
 
@@ -885,7 +1156,8 @@ O fallback padrão deve ser uma janela fullscreen transparente, sem decoração 
 - `sheet_initial_scale = 0.85`;
 - `sheet_settle_start_scale = 0.95`;
 - `sheet_initial_vertical_offset_percent = 25.0`;
-- A opacidade do grupo da folha é sempre aplicada pelo renderer e acompanha `sheet_scale`; não há mais chave configurável para ativá-la/desativá-la.
+- A opacidade de entrada de `SheetAssemblyGroup` é aplicada após a composição isolada do grupo e, por padrão, acompanha `sheet_scale`; não há chave para desativar a opacidade de grupo.
+- O schema deve poder crescer para parâmetros e curvas nomeados por camada/componente/grupo. A estrutura TOML exata de trilhas futuras será definida durante a implementação, sem quebrar as chaves atuais.
 - `content_follows_sheet_opacity` é aceito apenas como chave legada em configurações existentes e ignorado.
 
 ### `[background]`
@@ -1025,7 +1297,7 @@ Ler o TOML na inicialização e consultar a configuração já carregada em mem�
 
 # 12. Arquitetura de software desejada
 
-A estrutura exata pode evoluir, mas as responsabilidades devem permanecer separadas. Uma organização de referência:
+A estrutura exata pode evoluir, mas as responsabilidades devem permanecer separadas e refletir a arquitetura de camadas. Uma organização de referência:
 
 ```text
 ali-glass/
@@ -1034,42 +1306,49 @@ ali-glass/
 ├── config/
 │   └── default.toml
 ├── docs/
-│   ├── ALI_GLASS_SPEC.md       # requisitos normativos e estáveis
-│   ├── 01_PROJECT_STATUS.md    # primeiro snapshot histórico
-│   ├── 02_PROJECT_STATUS.md    # segundo snapshot histórico
-│   ├── NN_PROJECT_STATUS.md    # snapshots numerados; usar o maior prefixo
+│   ├── ALI_GLASS_SPEC.md
+│   ├── NN_PROJECT_STATUS.md
 │   └── design-decisions.md
 └── src/
     ├── main.rs                 # inicialização e escolha de backend
     ├── config.rs               # TOML, defaults, validação e XDG
-    ├── animation.rs            # relógio e progressos de animação
+    ├── animation.rs            # relógio e sistema de trilhas temporais
     ├── easing.rs               # avaliação genérica de curvas Bézier cúbicas
-    ├── geometry.rs             # geometria responsiva da folha
-    ├── scene.rs                # fundo, folha, bordas, sombras e superellipse
-    ├── opacity.rs              # desenho GPU de opacidade global pós-composição
-    ├── ui.rs                   # layout, widgets e modos de apresentação
+    ├── geometry.rs             # geometria, coordenadas e transformações
+    ├── scene.rs                # raiz da cena e composição das camadas
+    ├── layers/                 # camadas lógicas e grupos visuais
+    │   ├── backdrop.rs
+    │   ├── sheet.rs
+    │   ├── content.rs
+    │   ├── folder.rs
+    │   └── overlays.rs
+    ├── compositor.rs           # ordem, alvos GPU e composição de grupos
+    ├── opacity.rs              # utilitários/primitivas de opacidade se necessários
+    ├── ui.rs                   # widgets e integração com as camadas
     ├── apps/                   # descoberta, modelo, ícones e lançamento
     ├── library/                # pastas, ordenação e persistência
     └── search/                 # indexação e busca
 ```
 
-Os diretórios `apps`, `library` e `search` representam a separação desejada para a implementação completa; não indicam que esses módulos já existam.
+Essa árvore é uma organização de referência, não uma exigência de criar exatamente esses arquivos ou diretórios. O código deve manter os limites de responsabilidade mesmo que os módulos tenham outros nomes. `apps`, `library` e `search` representam a separação desejada para a implementação completa; não indicam que esses módulos já existam.
 
 ### Responsabilidades
 
 - `main.rs`: ler configuração, selecionar backend, iniciar a aplicação e tratar fallback.
 - `config.rs`: localizar, carregar, mesclar, validar e expor configuração.
-- `animation.rs`: animações baseadas em tempo e curvas configuradas.
+- `animation.rs`: relógio monotônico, trilhas por propriedade/alvo, atrasos, sequências e cálculo de progresso.
 - `easing.rs`: função genérica de cubic Bézier, sem dependência externa.
-- `geometry.rs`: dimensões finais, escala animada, deslocamento e centralização.
-- `scene.rs`: desenho separado do backdrop (`Backdrop`) e da superfície da folha/sombras (`SheetSurface`), mais cálculo dos bounds de sombra.
-- `opacity.rs`: desenho wgpu final que multiplica a opacidade do grupo da folha no render pass existente.
-- `ui.rs`: estrutura visual e três modos de apresentação; widgets são renderizados sem fade individual.
+- `geometry.rs`: dimensões finais, sistemas de coordenadas, âncoras, transforms e geometria da folha.
+- `scene.rs`: árvore da cena, grupos, registro das camadas e estado visual da cena.
+- `layers/`: implementação de `BackdropLayer`, `SheetSurfaceLayer`, `ContentLayer`, `FolderOverlayGroup` e tipos futuros de overlay.
+- `compositor.rs`: z-order, regras de herança, hit-testing visual quando apropriado, seleção/reutilização de alvos intermediários e composição GPU.
+- `opacity.rs`: utilitários ou primitives de opacidade necessários à composição isolada; não deve multiplicar o framebuffer de destino sob a folha.
+- `ui.rs`: widgets de interface, cabeçalho, controles e renderers Ícones/Cartões/Lista conectados às camadas correspondentes.
 - `apps/`: descobrir e representar aplicativos, resolver ícones e iniciar processos via APIs apropriadas.
 - `library/`: grupos/pastas, ordenação e persistência das escolhas do usuário.
 - `search/`: pesquisa incremental e índice de metadados.
 
----
+A arquitetura NÃO deve concentrar o z-order e a lógica de efeitos implicitamente em um único `Column`, `Stack` ou sequência de widgets. A árvore de camadas e a ordem de composição devem ser identificáveis e testáveis.
 
 # 13. Desempenho e suavidade
 
@@ -1083,6 +1362,10 @@ Os diretórios `apps`, `library` e `search` representam a separação desejada p
 - Evitar alocações repetitivas e decodificação de ícones a cada quadro.
 - Cachear texturas/ícones depois de carregados.
 - Executar descoberta de aplicativos e leitura de arquivos fora do caminho crítico de renderização.
+- Não criar uma textura por camada lógica automaticamente; isolar apenas grupos que precisem de efeitos pós-composição.
+- Reutilizar alvos GPU intermediários e evitar alocações/desalocações por frame.
+- Dimensionar alvos intermediários para incluir sombras, glow e demais expansões visuais do grupo.
+- Evitar renderizações redundantes de camadas estáticas quando a infraestrutura do renderer permitir.
 
 ## 13.2 Animações
 
@@ -1090,6 +1373,8 @@ Os diretórios `apps`, `library` e `search` representam a separação desejada p
 - Não depender de FPS fixo para calcular posição/escala.
 - Não usar loops de busy-wait.
 - Não bloquear a thread da UI com operações de disco, descoberta de aplicativos ou decodificação pesada.
+- Trilhas de camadas independentes devem compartilhar o relógio quando conveniente, sem forçar invalidação ou atualização de elementos que não mudaram.
+- A composição de grupo deve ocorrer na GPU e sem readback de pixels para a CPU.
 
 ## 13.3 Metas
 
@@ -1163,27 +1448,31 @@ A versão completa só deve ser considerada alinhada a esta especificação quan
 
 ## 15.3 Geometria
 
-- [ ] Fundo cobre toda a saída.
+- [ ] Fundo cobre integralmente a saída, independentemente da geometria da folha.
+- [ ] A região onde a folha aparecerá já contém o backdrop antes do início da folha.
 - [ ] Folha final centralizada.
 - [ ] Folha usa 80% da saída, respeitando o máximo 3072 × 1728 logical px.
 - [ ] Em 3840 × 2160 logical px, a folha final é 3072 × 1728 logical px.
 - [ ] Proporção da saída preservada.
 - [ ] Padding interno de 10% em cada borda por padrão.
-- [ ] Redimensionar a saída recalcula dimensões.
+- [ ] Redimensionar a saída recalcula dimensões e recursos GPU dependentes de tamanho.
 
 ## 15.4 Animação
 
-- [ ] Fundo inicia com fade-in.
-- [ ] Folha começa 250 ms depois do início do fundo.
+- [ ] Backdrop inicia com fade-in em `t = 0` e cobre toda a saída durante o fade.
+- [ ] Backdrop termina no tempo configurado sem deixar região transparente na área futura da folha.
+- [ ] Folha começa 250 ms depois do início do backdrop, usando o valor padrão configurado.
 - [ ] Folha começa em 85% do tamanho final.
 - [ ] Centro começa 25% da altura final abaixo do centro da tela.
 - [ ] Deslocamento permanece até a folha atingir 95% do tamanho final.
 - [ ] Centralização ocorre durante os últimos 5% de crescimento.
 - [ ] Folha termina com escala 100% e centro exato da tela.
-- [ ] Folha, conteúdo, bordas, brilho e sombras recebem uma única opacidade pós-composição.
-- [ ] A opacidade do grupo começa em zero e acompanha continuamente a mesma curva Bézier da escala até chegar a um.
-- [ ] Não há fade individual dos widgets nem alteração da opacidade do backdrop dentro dos bounds do grupo.
-- [ ] Testar a animação sobre aplicações claras e escuras para verificar ausência de salto de opacidade.
+- [ ] Opacidade de `SheetAssemblyGroup` é aplicada uma vez após a composição isolada da superfície, conteúdo, bordas, brilho e sombras.
+- [ ] O progresso padrão de opacidade do grupo acompanha continuamente a mesma curva Bézier de `sheet_scale`.
+- [ ] A folha com opacidade zero deixa o backdrop integralmente visível por baixo.
+- [ ] Alterar o alpha da folha não altera o alpha/cor do backdrop.
+- [ ] Animações locais de camadas descendentes podem coexistir com a animação do grupo sem duplicação acidental de alpha.
+- [ ] FolderOverlayGroup pode abrir/fechar com trilhas próprias sem reiniciar backdrop ou folha.
 - [ ] Movimento é baseado em tempo e não em número fixo de quadros.
 
 ## 15.5 Visualização
@@ -1197,7 +1486,24 @@ A versão completa só deve ser considerada alinhada a esta especificação quan
 - [ ] Pesquisa filtra os itens apresentados.
 - [ ] Layout respeita o padding virtual interno.
 
-## 15.6 Configuração
+## 15.6 Composição por camadas
+
+- [ ] Árvore de camadas e grupos possui ordem explícita e determinística.
+- [ ] BackdropLayer é fullscreen e não consulta nem exclui bounds da folha.
+- [ ] SheetSurfaceLayer e ContentLayer são unidades lógicas distintas dentro de SheetAssemblyGroup.
+- [ ] HeaderLayer, incluindo título, é separado dos renderers Ícones/Cartões/Lista.
+- [ ] Exatamente um renderer de PresentationLayer está ativo por vez.
+- [ ] A troca de modo não altera biblioteca, cabeçalho ou organização subjacente.
+- [ ] FolderOverlayGroup é composto acima da folha/conteúdo, com propriedades e animações próprias.
+- [ ] Hit-testing respeita a ordem visual e impede cliques atravessarem camadas superiores, salvo transparência a eventos declarada.
+- [ ] A arquitetura aceita camadas futuras sem reorganização estrutural do compositor.
+- [ ] Camadas lógicas não implicam alocação automática de textura GPU.
+- [ ] Grupos que exigem opacidade pós-composição são isolados em alvo transparente reutilizável.
+- [ ] O alvo da folha não contém o backdrop e inclui a extensão de sombras/efeitos.
+- [ ] O blending usa alpha premultiplicado de forma consistente.
+- [ ] Não há readback de pixels para CPU nem alocação de textura por frame.
+
+## 15.7 Configuração
 
 - [ ] Primeira execução cria `config.toml` sem sobrescrever arquivo existente.
 - [ ] Caminho XDG é respeitado.
@@ -1206,7 +1512,7 @@ A versão completa só deve ser considerada alinhada a esta especificação quan
 - [ ] Alterar valores configuráveis não exige recompilar o programa.
 - [ ] Nenhum acesso a disco/desserialização TOML ocorre por frame.
 
-## 15.7 Biblioteca real
+## 15.8 Biblioteca real
 
 - [ ] Descoberta de `.desktop` nos diretórios XDG.
 - [ ] Ícones reais resolvidos pelo tema do sistema.
@@ -1264,33 +1570,45 @@ No CachyOS/Hyprland:
 - testar escala e HiDPI;
 - testar tela 4K e ultrawide, se disponíveis;
 - verificar captura do teclado e fechamento;
-- observar fluidez sem presumir FPS ou consumo não medidos.
+- observar fluidez sem presumir FPS ou consumo não medidos;
+- capturar/inspecionar composição em vários tempos da animação, incluindo o instante em que o backdrop termina e a folha ainda está transparente;
+- confirmar que o backdrop continua cobrindo pixels dentro dos bounds da folha;
+- validar opacidade de grupo com elementos sobrepostos e semitransparentes;
+- validar inclusão de sombras e efeitos nos bounds do alvo intermediário;
+- validar ordem de composição e hit-testing entre backdrop, folha, pasta e overlays;
+- validar que animar uma camada não modifica o progresso de outra sem dependência explícita.
 
 ---
 
 # 17. Escopo e decisões pendentes
+
+A arquitetura geral de composição por camadas está **APROVADA** nesta versão 3.0. Não são mais decisões pendentes: backdrop fullscreen independente; separação lógica entre superfície e conteúdo; cabeçalho/título separado dos renderers; três apresentações como modos alternativos de uma mesma camada de conteúdo; pasta aberta como overlay acima da folha; suporte a animações locais e de grupo; ponto de extensão para overlays futuros; e isolamento GPU somente quando exigido por efeitos de grupo.
 
 Os seguintes temas ainda precisam de decisões específicas antes de serem tratados como requisitos rígidos:
 
 1. **Pastas aninhadas:** permitir ou não uma pasta dentro de outra.
 2. **Duplicação de aplicativos:** permitir o mesmo app na raiz e em múltiplas pastas.
 3. **Prévia de pasta:** quantidade e disposição dos ícones na miniatura.
-4. **Abertura de pasta:** tamanho, animação, comportamento de retorno e fechamento.
-5. **Tags:** se serão adicionadas além das pastas.
-6. **Categorias automáticas:** filtros baseados nas categorias Freedesktop e seu lugar na UI.
-7. **Ordenação:** manual, alfabética, por categoria, frequência/recência ou combinação.
-8. **Favoritos e recentes:** necessidade e posição na interface.
-9. **Persistência do modo de visualização:** se a última escolha do usuário deve substituir o default do TOML.
-10. **Fechamento animado:** curva, duração e reversão da abertura.
-11. **Localização:** idioma padrão e estratégia de tradução.
-12. **Blur do wallpaper:** integração futura opcional com Hyprland.
-13. **Atalho global:** mecanismo de ativação do lançador; provavelmente será configurado pelo Hyprland, mas ainda não há integração própria aprovada.
-14. **Política de atualização da biblioteca:** atualização ao abrir, monitoramento de diretórios ou comando manual.
-15. **Critério de remoção de entradas obsoletas:** comportamento quando um aplicativo é desinstalado.
+4. **Abertura de pasta:** tamanho, posição exata, animação, comportamento de retorno e fechamento.
+5. **Múltiplas pastas abertas:** permitir apenas uma pasta aberta por vez ou várias.
+6. **Tags:** se serão adicionadas além das pastas.
+7. **Categorias automáticas:** filtros baseados nas categorias Freedesktop e seu lugar na UI.
+8. **Ordenação:** manual, alfabética, por categoria, frequência/recência ou combinação.
+9. **Favoritos e recentes:** necessidade e posição na interface.
+10. **Persistência do modo de visualização:** se a última escolha do usuário deve substituir o default do TOML.
+11. **Animações de conteúdo:** timings e curvas de título, pesquisa, seletor e troca entre Ícones/Cartões/Lista.
+12. **Fechamento animado da folha:** curva, duração, reversão e possibilidade de desativar.
+13. **Parâmetros TOML por camada:** formato exato da futura estrutura de configuração para trilhas de animação e propriedades locais.
+14. **Efeitos adicionais:** blur próprio de cada camada/grupo, máscaras e filtros além da integração existente com Hyprland.
+15. **Prioridade entre overlays globais:** ordem exata entre menus, drag previews, tooltips, diálogos e notificações quando coexistirem.
+16. **Transformações durante transições:** regras detalhadas para coordenadas/âncoras de pastas e overlays se a folha ainda estiver animando ou for redimensionada.
+17. **Localização:** idioma padrão e estratégia de tradução.
+18. **Blur do wallpaper:** integração futura opcional com Hyprland.
+19. **Atalho global:** mecanismo de ativação do lançador; provavelmente será configurado pelo Hyprland, mas ainda não há integração própria aprovada.
+20. **Política de atualização da biblioteca:** atualização ao abrir, monitoramento de diretórios ou comando manual.
+21. **Critério de remoção de entradas obsoletas:** comportamento quando um aplicativo é desinstalado.
 
-A IA não deve inventar respostas definitivas para esses pontos. Pode propor opções e recomendações, mas deve marcar a decisão como pendente até confirmação do usuário.
-
----
+A IA pode propor alternativas e recomendações, mas não deve inventar respostas definitivas para esses pontos. Decisões devem ser registradas quando aprovadas.
 
 # 18. Diretrizes de desenvolvimento para a próxima IA
 
@@ -1310,6 +1628,13 @@ Ao continuar o projeto:
 12. Preservar a configuração TOML como interface principal de personalização; evitar espalhar constantes visuais pelo código.
 13. Não introduzir dependências grandes sem justificar seu papel, custo, maturidade e impacto na compilação.
 14. Não trocar Iced/wgpu/layer-shell sem apresentar uma justificativa técnica e discutir a mudança com o usuário.
+15. Preservar a distinção entre camada lógica, grupo de composição, widget/primitiva e alvo GPU.
+16. Nunca excluir a região da folha do backdrop para contornar efeitos de opacidade; a solução deve respeitar a composição isolada prevista na seção 4.10.
+17. Não aplicar opacidade pós-composição de grupo multiplicando o framebuffer de destino que já contém o backdrop.
+18. Não criar uma textura GPU por camada lógica automaticamente; justificar cada isolamento por efeito ou necessidade medida.
+19. Manter z-order e hit-testing explícitos e coerentes.
+20. Manter o título/cabeçalho separado dos renderers de apresentação e a pasta aberta em overlay acima do conteúdo principal.
+21. Novas camadas devem declarar herança de transformações/opacidade, coordenadas, z-order, clipping e política de eventos.
 
 ---
 
@@ -1329,9 +1654,18 @@ Ao continuar o projeto:
 | 1.9 | 19/12/2026 | Define backdrop preto `#000000` a 1% e folha `#e4e7eC` a 95%; harmoniza controles, superfícies, bordas e textos em torno do cinza-claro e aprova timings de animação de 750/250/500 ms, preservando as curvas Bézier configuradas. |
 | 2.0 | 19/12/2026 | Define opacidade única pós-composição para toda a folha (superfície, conteúdo, bordas, brilho e sombras), controlada continuamente pela mesma curva Bézier da escala. Especifica um desenho GPU de multiplicação do destino, bounds incluindo sombras e separação do backdrop para evitar que ele receba a opacidade da folha. A chave `content_follows_sheet_opacity` passa a ser legada e ignorada. |
 | 2.1 | 19/12/2026 | Formaliza a separação dos elementos de cena `Backdrop` (fundo fora dos bounds da folha) e `SheetSurface` (superfície e sombras dentro do grupo), com widgets desenhados acima e o desenho GPU de multiplicação como último elemento visual. |
+| 3.0 | 19/12/2026 | Substitui a composição 2.1 por uma arquitetura hierárquica e extensível de camadas: backdrop fullscreen independente; SheetSurfaceLayer e ContentLayer dentro de SheetAssemblyGroup; HeaderLayer separado dos renderers Ícones/Cartões/Lista; FolderOverlayGroup sobre a folha; e raiz para overlays futuros. Separa camada lógica de grupo e alvo GPU, define animações locais e de grupo, estabelece opacidade pós-composição com isolamento offscreen reutilizável quando necessário e proíbe excluir os bounds da folha do backdrop ou multiplicar o framebuffer de destino que contém o fundo. Atualiza critérios de aceitação, testes e arquitetura de software de referência. |
 
 ---
 
 ## Resumo normativo
 
-O Ali Glass deve ser um lançador/biblioteca visual de aplicativos Linux, escrito em Rust, baseado em Iced + wgpu e integrado preferencialmente ao Hyprland via layer-shell. Deve apresentar um backdrop fullscreen translúcido e uma folha centralizada, com proporção da saída, dimensão de 80% limitada a 3072 × 1728 logical px, padding interno padrão de 10%, cantos superellipse e animação de entrada definida nesta especificação. Deve oferecer visualizações em ícones, cartões e lista, pesquisa e, na versão funcional completa, descoberta de aplicativos `.desktop`, ícones reais, execução segura, pastas/grupos criados e organizados pelo usuário e persistência da biblioteca. O executável deve ter comportamento de instância única toggle: primeira execução abre e a segunda solicita o fechamento da instância ativa por IPC local. Os principais parâmetros devem ser lidos de `~/.config/ali-glass/config.toml` (respeitando XDG), carregados uma vez para estruturas Rust em memória e nunca consultados no ciclo de renderização.
+O Ali Glass deve ser um lançador/biblioteca visual de aplicativos Linux, escrito em Rust, baseado em Iced + wgpu e integrado preferencialmente ao Hyprland via layer-shell. Sua cena deve usar uma arquitetura hierárquica, extensível e ordenada de camadas: `BackdropLayer` fullscreen e independente; `SheetSurfaceLayer` e `ContentLayer` como camadas distintas dentro de `SheetAssemblyGroup`; `HeaderLayer` comum e separado dos três renderers alternativos de `PresentationLayer` (Ícones, Cartões e Lista); `FolderOverlayGroup` composto acima da folha; e uma raiz extensível para menus, previews, tooltips, diálogos, notificações e outros overlays futuros.
+
+Cada camada deve possuir propriedades visuais e trilhas de animação próprias quando aplicáveis. O sistema deve suportar animações locais e de grupo, com herança explícita e determinística. Animação não é uma camada. Camada lógica não implica textura GPU exclusiva: alvos intermediários devem ser usados quando efeitos de grupo, especialmente opacidade pós-composição, exigirem isolamento correto.
+
+O backdrop deve cobrir toda a saída, inclusive a área ocupada futuramente pela folha, e nunca pode ser excluído dos bounds da folha nem ser afetado pela opacidade dela. A folha e seu conteúdo devem ser compostos em alvo transparente isolado quando necessário, receber uma única opacidade de grupo e então ser compostos sobre o backdrop. Pastas e overlays futuros devem respeitar z-order e hit-testing explícitos.
+
+A geometria da folha permanece centralizada, com ocupação padrão de 80% da saída, limite de 3072 × 1728 logical px, padding interno padrão de 10%, cantos superellipse e animação de entrada definida nesta especificação. O backdrop usa preto `#000000` a 1% e fade padrão de 750 ms; a entrada da folha começa após 250 ms e cresce durante 500 ms, começando em 85%, assentando a partir de 95% e usando deslocamento inicial de 25% da altura final. A opacidade padrão do grupo da folha acompanha a mesma curva de `sheet_scale`.
+
+O produto deve oferecer visualizações em ícones, cartões e lista, pesquisa e, na versão funcional completa, descoberta de aplicativos `.desktop`, ícones reais, execução segura, pastas/grupos criados e organizados pelo usuário e persistência da biblioteca. O executável deve ter comportamento de instância única toggle: primeira execução abre e a segunda solicita o fechamento da instância ativa por IPC local. Os principais parâmetros devem ser lidos de `~/.config/ali-glass/config.toml` (respeitando XDG), carregados uma vez para estruturas Rust em memória e nunca consultados no ciclo de renderização.
