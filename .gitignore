@@ -39,6 +39,8 @@
 /result
 /result-*
 
+/old/
+
 # Temporary archives and patch bundles
 *.zip
 *.tar
