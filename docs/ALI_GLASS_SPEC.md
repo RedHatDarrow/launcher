@@ -1,0 +1,1167 @@
+# Ali Glass — Especificação do Projeto
+
+> **Tipo de documento:** especificação funcional, visual e técnica  
+> **Versão da especificação:** 1.1  
+> **Data:** 19/12/2026  
+> **Estado:** baseline de requisitos consolidada; decisões explicitamente pendentes estão marcadas como **A DEFINIR**.  
+> **Idioma deste documento:** português (Brasil)
+
+---
+
+## 0. Instruções para IAs e colaboradores
+
+Este documento é a **fonte de verdade dos requisitos do Ali Glass**. Uma IA que assumir o projeto em outro chat deve lê-lo integralmente antes de propor ou modificar código.
+
+### 0.1 Como interpretar este documento
+
+- **DEVE / NÃO DEVE:** requisito obrigatório.
+- **DEVERIA:** recomendação forte; qualquer desvio precisa ser justificado.
+- **PODE:** comportamento opcional ou extensível.
+- **APROVADO:** decisão já confirmada pelo usuário.
+- **A DEFINIR:** decisão que ainda precisa ser discutida com o usuário.
+- **VALOR PADRÃO:** valor inicial pretendido; deve continuar configurável quando houver parâmetro correspondente.
+
+### 0.2 Especificação não é relatório de progresso
+
+Este documento descreve **o produto pretendido**, não comprova que todos os recursos já estejam implementados.
+
+O estado real do desenvolvimento deve ser mantido em um segundo documento, separado, por exemplo:
+
+- `NN_PROJECT_STATUS.md` — relatório numerado de estado do projeto. O prefixo é sequencial; neste primeiro relatório, o nome é `01_PROJECT_STATUS.md`. Ele registra etapa atual, recursos implementados, parcialmente implementados e pendentes; características reais do código; testes executados; erros conhecidos; próximos passos.
+
+Quando esse segundo documento existir, a IA DEVE ler **os dois**:
+
+1. `ALI_GLASS_SPEC.md` para saber o que o programa deve fazer;
+2. o arquivo `NN_PROJECT_STATUS.md` com o maior prefixo numérico para saber o que já foi feito e em que estado está. No momento desta versão, é `01_PROJECT_STATUS.md`.
+
+Nunca se deve concluir que um requisito está implementado apenas porque aparece nesta especificação. A confirmação de implementação exige inspeção do código e/ou testes documentados no arquivo de estado.
+
+### 0.3 Regras de manutenção da especificação
+
+- Sempre que o usuário aprovar uma mudança de requisito, esta especificação DEVE ser atualizada.
+- Não alterar silenciosamente uma decisão aprovada.
+- Não transformar uma sugestão da IA em requisito aprovado sem confirmação do usuário.
+- Preservar decisões anteriores que não tenham sido explicitamente substituídas.
+- Registrar mudanças relevantes no histórico ao final do documento.
+- Não inserir relatórios de compilação, bugs momentâneos ou listas de arquivos modificados nesta especificação; esses dados pertencem ao relatório numerado `NN_PROJECT_STATUS.md` mais recente.
+- Se o código e esta especificação divergirem, registrar a divergência no documento de estado e propor a correção; não redefinir o requisito apenas para justificar o código existente.
+- Os documentos de referência do projeto ficam na pasta `DOC/`. O arquivo de especificação mantém o nome estável `ALI_GLASS_SPEC.md`.
+- Os relatórios de estado são snapshots numerados: `01_PROJECT_STATUS.md`, `02_PROJECT_STATUS.md`, `03_PROJECT_STATUS.md` etc. Ao criar um novo snapshot relevante, usar o próximo número livre, preservar os anteriores e considerar o maior prefixo como o status atual. Não renomear nem sobrescrever um snapshot anterior.
+
+---
+
+# 1. Visão geral
+
+## 1.1 Nome
+
+**Ali Glass**.
+
+## 1.2 Objetivo
+
+Criar um lançador visual de aplicativos para Linux, escrito em Rust, especialmente integrado ao **Hyprland/Wayland**, com experiência visual inspirada no lançador de aplicativos do macOS e sistema de pastas/grupos inspirado nos lançadores de aplicativos da Samsung no Android.
+
+O Ali Glass não deve ser apenas um executor de comandos ou uma caixa de pesquisa. Seu objetivo central é funcionar como uma **biblioteca visual, pesquisável e organizável de aplicativos instalados**.
+
+O usuário deve poder:
+
+- visualizar os aplicativos em uma grade de ícones;
+- pesquisar aplicativos de forma rápida;
+- alternar entre três apresentações: ícones, cartões e lista;
+- criar e organizar pastas/grupos de aplicativos;
+- abrir uma pasta e visualizar os aplicativos que ela contém;
+- reorganizar os aplicativos e grupos;
+- iniciar os aplicativos selecionados;
+- preservar a organização pessoal entre execuções.
+
+## 1.3 Referências de experiência e identidade visual
+
+O projeto combina duas referências distintas:
+
+1. **macOS Launchpad:** composição centralizada, grade limpa, ícones destacados, hierarquia visual, fundo que separa o lançador da área de trabalho e apresentação fluida.
+2. **Pastas do lançador Samsung/Android:** agrupamento visual de aplicativos em pastas, abertura de pastas, nomes editáveis e organização por arrastar e soltar.
+
+Essas referências são inspiração funcional e estética. O Ali Glass deve ter identidade própria e NÃO deve depender de código proprietário da Apple ou Samsung.
+
+O aspecto pretendido é moderno, refinado, escuro/neutro, com transparência controlada, cantos contínuos aproximados por superellipse, sombras suaves e animações fluidas.
+
+## 1.4 Plataforma-alvo
+
+- Sistema: Linux.
+- Sessão gráfica prioritária: Wayland.
+- Compositor prioritário: Hyprland.
+- Distribuição de referência para desenvolvimento e testes: CachyOS/Arch Linux.
+- O comportamento em outros compositores Wayland pode ser suportado quando compatível com o protocolo layer-shell.
+- X11 não é o alvo primário. Uma eventual compatibilidade X11 é uma decisão futura e não deve prejudicar a arquitetura Wayland-first.
+
+---
+
+# 2. Princípios arquiteturais
+
+1. **Rust nativo:** a aplicação DEVE ser escrita em Rust.
+2. **GPU para a interface:** a renderização visual e as animações DEVEM usar um renderer acelerado por GPU sempre que disponível.
+3. **Wayland-first:** o layer-shell é o backend preferido no Hyprland.
+4. **Fallback funcional:** quando o layer-shell não puder ser inicializado e o modo estiver em `auto`, o aplicativo DEVE tentar uma janela normal fullscreen e transparente.
+5. **Configuração externa:** os principais parâmetros de aparência, geometria, comportamento e animação DEVEM ser controláveis por TOML.
+6. **Configuração fora do ciclo de renderização:** o TOML é lido e interpretado na inicialização; não se deve fazer I/O nem desserialização TOML por quadro.
+7. **Sem código legado obrigatório:** o projeto original Ali foi usado como referência funcional. Não é necessário manter sua arquitetura nem seu código. Só se deve reutilizar código antigo quando houver motivo técnico claro e revisão de segurança.
+8. **Separação de responsabilidades:** configuração, geometria, animação, renderização, interface, descoberta de aplicativos, organização e execução devem ficar em módulos com responsabilidades bem definidas.
+9. **Sem privilégios administrativos:** o programa deve funcionar como usuário normal e não deve solicitar `sudo` nem exigir instalação privilegiada para seu funcionamento normal.
+10. **Evolução incremental:** a estrutura deve permitir acrescentar a biblioteca real de aplicativos e o sistema de pastas sem reescrever a camada visual.
+
+---
+
+# 3. Tecnologias e bibliotecas
+
+## 3.1 Linguagem e edição Rust
+
+- Linguagem: Rust.
+- Edição pretendida: Rust 2024.
+- MSRV de referência do projeto inicial: Rust 1.85 ou superior, sujeito à compatibilidade das dependências selecionadas.
+- A versão mínima de Rust deve ser documentada e testada; não usar APIs mais novas sem atualizar explicitamente o MSRV.
+
+## 3.2 Interface e renderer
+
+### Iced
+
+- Biblioteca de interface: **Iced 0.14.x**.
+- Iced será responsável por widgets, estado da interface, eventos e composição da UI.
+- O renderer `wgpu` deve ser habilitado.
+- O projeto inicial usa o executor `thread-pool`, pois o Iced exige habilitar um executor quando `default-features = false`.
+- As features Wayland, Canvas e suporte a imagens/SVG devem ser habilitadas conforme a necessidade real do projeto.
+
+### wgpu
+
+- **wgpu** é a camada de renderização GPU usada pelo Iced.
+- Deve ser priorizado o backend GPU nativo disponível no sistema. Em CachyOS com GPU AMD/Mesa, Vulkan/RADV é o caminho preferencial quando disponível e funcional.
+- Não fixar um backend de GPU sem necessidade. A seleção deve aproveitar a detecção e compatibilidade do wgpu.
+- A aplicação deve lidar com falhas de inicialização do adaptador de forma clara; não deve fingir que houve aceleração GPU quando estiver usando fallback de software.
+
+### iced_layershell
+
+- Integração Wayland layer-shell: **`iced_layershell` 0.19.x**, com 0.19.1 como versão de referência inicial.
+- Deve ser usado para apresentar o lançador como superfície layer-shell no Hyprland.
+
+## 3.3 Configuração e serialização
+
+- `serde` com derive para estruturas tipadas.
+- `toml` para leitura do arquivo de configuração.
+- A desserialização deve ocorrer na inicialização, e não dentro do ciclo de renderização.
+
+## 3.4 Bibliotecas futuras para aplicativos e ícones
+
+A escolha final das dependências da biblioteca de aplicativos pode ser feita na etapa de implementação, desde que respeite estes requisitos:
+
+- Ler os arquivos `.desktop` de acordo com as convenções XDG/Freedesktop.
+- Resolver ícones usando os temas de ícones do ambiente Linux.
+- Suportar, no mínimo, ícones rasterizados e SVG quando disponíveis.
+- Iniciar aplicativos por uma API de desktop confiável (preferencialmente GIO ou mecanismo equivalente), sem montar comandos shell manualmente.
+- Evitar reimplementar a especificação `.desktop` de forma incompleta.
+
+A seleção das crates específicas para descoberta, leitura, resolução de ícones e execução DEVE ser registrada em `docs/design-decisions.md` quando aprovada.
+
+---
+
+# 4. Composição visual: fundo e folha
+
+## 4.1 Duas camadas visuais
+
+A interface deve ser composta por duas camadas visuais principais:
+
+1. **Fundo / backdrop:** cobre toda a tela do monitor-alvo, com cor neutra e transparência.
+2. **Folha / launcher sheet:** painel centralizado que contém a interface e os aplicativos.
+
+A separação é conceitual e visual. A implementação PODE desenhar as duas camadas dentro de uma única superfície Wayland fullscreen usando o renderer GPU. Não é obrigatório criar duas superfícies Wayland independentes. A solução de uma única superfície é preferível quando simplifica composição, sincronização e animação.
+
+## 4.2 Fundo / backdrop
+
+O fundo DEVE:
+
+- cobrir toda a área útil do monitor selecionado;
+- usar uma cor neutra escura, inspirada no aspecto do macOS atual;
+- ter transparência suficiente para revelar levemente o wallpaper/desktop;
+- entrar com fade-in suave;
+- ficar atrás da folha;
+- receber clique fora da folha quando `close_on_backdrop_click = true`.
+
+**Valores padrão de referência:**
+
+| Parâmetro | Valor |
+|---|---:|
+| Cor | `#090A0D` |
+| Opacidade | `0.46` |
+| Cobrir toda a saída | `true` |
+| Duração do fade-in | `260 ms` |
+
+A cor e a opacidade são aproximadas para atingir a intenção visual; não se deve afirmar que reproduzem exatamente o material ou a cor proprietária da Apple.
+
+Blur real do wallpaper NÃO é requisito obrigatório desta primeira base. A transparência deve funcionar sem depender de blur do compositor. Uma opção de blur via Hyprland pode ser avaliada separadamente no futuro, sem tornar o lançador dependente dela.
+
+## 4.3 Folha / launcher sheet
+
+A folha DEVE:
+
+- aparecer centralizada na tela ao final da animação;
+- ter aspecto de painel flutuante;
+- ter cantos arredondados contínuos;
+- permitir fundo/superfície com leve transparência;
+- conter todos os controles da biblioteca dentro de sua área interna;
+- crescer a partir de uma escala inicial menor, com deslocamento vertical, conforme a seção de animação.
+
+**Valores padrão de referência:**
+
+| Parâmetro | Valor |
+|---|---:|
+| Cor | `#1B1E25` |
+| Opacidade | `0.94` |
+| Borda | `#EDF2FF` |
+| Opacidade da borda | `0.15` |
+| Espessura da borda | `1.2` logical px |
+
+## 4.4 Cantos arredondados e superellipse
+
+O usuário solicitou um arredondamento semelhante ao usado pelo macOS atual.
+
+A implementação deve usar uma aproximação visual de cantos contínuos baseada em **superellipse**, com quatro arcos independentes amostrados e conectados em um único caminho.
+
+Valores padrão de referência:
+
+| Parâmetro | Valor |
+|---|---:|
+| Modelo | `superellipse` |
+| Expoente | `4.4` |
+| Segmentos por canto | `24` |
+| Raio proporcional | `0.035` da menor dimensão da folha |
+| Raio mínimo | `24` logical px |
+| Raio máximo | `42` logical px |
+
+O raio efetivo deve ser limitado ao intervalo configurado e nunca exceder metade da largura ou altura do painel.
+
+**Limitação importante:** não se deve alegar que esse cálculo é o algoritmo proprietário exato da Apple. A função de canto contínuo e os shaders internos do macOS não são uma API aberta do projeto. O Ali Glass deve oferecer uma aproximação própria, visualmente consistente e configurável.
+
+## 4.5 Sombra e brilho de borda
+
+A folha deve possuir sombra suave em múltiplas camadas, sem contorno excessivamente forte.
+
+Valores padrão de referência:
+
+| Parâmetro | Valor |
+|---|---:|
+| Sombra ativada | `true` |
+| Cor | `#000000` |
+| Camadas | `6` |
+| Opacidade por camada | `0.014` |
+| Expansão inicial | `2.0` logical px |
+| Expansão por camada | `2.2` logical px |
+| Offset vertical inicial | `8.0` logical px |
+| Offset vertical por camada | `1.5` logical px |
+
+O brilho superior é configurável:
+
+| Parâmetro | Valor |
+|---|---:|
+| Ativado | `true` |
+| Cor | `#FFFFFF` |
+| Opacidade | `0.10` |
+| Espessura | `1.0` logical px |
+| Offset vertical | `1.2` logical px |
+| Início horizontal | `0.12` da largura |
+| Fim horizontal | `0.88` da largura |
+
+---
+
+# 5. Geometria, tamanho e monitor
+
+## 5.1 Monitor de destino
+
+- Por padrão, o lançador DEVE abrir no monitor/saída atualmente ativa ou focada pelo compositor.
+- No layer-shell, a configuração inicial deve utilizar o modo equivalente a `StartMode::Active`.
+- A configuração PODE permitir selecionar uma saída específica por nome ou todas as saídas, caso a biblioteca suporte esses modos.
+- A geometria deve ser calculada a partir do tamanho efetivo da saída em que a superfície foi configurada, não a partir de dimensões fixas codificadas no programa.
+- Ao receber redimensionamento/configuração de saída, a geometria deve ser recalculada.
+
+## 5.2 Dimensões relativas
+
+A folha deve ocupar **80% da largura e 80% da altura disponíveis**, mantendo a proporção da tela.
+
+### Limite máximo aprovado
+
+O limite máximo é **80% de uma tela 4K UHD de 3840 × 2160**:
+
+- largura máxima: **3072 logical px**;
+- altura máxima: **1728 logical px**.
+
+Esses limites são aprovados e substituem a proposta anterior de 2560 × 1440.
+
+### Fórmula de geometria
+
+Considerando:
+
+- `W` = largura lógica da saída;
+- `H` = altura lógica da saída;
+- `F` = fração de ocupação (`0.80` por padrão);
+- `MW` = largura máxima (`3072` por padrão);
+- `MH` = altura máxima (`1728` por padrão).
+
+Quando a proporção da saída deve ser preservada, usar um único fator:
+
+```text
+scale = min(F, MW / W, MH / H, 1.0)
+final_width  = W * scale
+final_height = H * scale
+```
+
+O cálculo deve evitar divisão por zero, NaN e dimensões negativas. Se o tamanho da saída ainda não estiver disponível no início da aplicação, deve ser usado um tamanho transitório seguro até o primeiro evento de configuração/redimensionamento.
+
+**Exemplo 4K UHD:**
+
+```text
+Saída:       3840 × 2160
+Fração:      0.80
+Folha final: 3072 × 1728
+```
+
+A proporção da tela deve ser mantida em monitores 16:9, ultrawide e outros formatos. Os limites são máximos, não dimensões fixas.
+
+## 5.3 Unidades
+
+- Todas as medidas visuais e geométricas do TOML DEVEM ser expressas em **pixels lógicos**, salvo indicação explícita em contrário.
+- Não misturar pixels físicos do painel e pixels lógicos do Wayland.
+- A geometria deve acompanhar corretamente escala do compositor e HiDPI.
+
+## 5.4 Padding interno
+
+A folha deve possuir uma área interna virtual, dentro da qual ficam título, pesquisa, seletor de visualização e conteúdo.
+
+O padding padrão é **10% por borda**, calculado em relação à dimensão final da folha:
+
+| Borda | Valor padrão |
+|---|---:|
+| Esquerda | `0.10` |
+| Direita | `0.10` |
+| Superior | `0.10` |
+| Inferior | `0.10` |
+
+Portanto, a área útil de conteúdo corresponde inicialmente a cerca de 80% da largura e 80% da altura da folha. Cada borda deve ser configurável separadamente.
+
+---
+
+# 6. Animações
+
+As animações de abertura são parte central da experiência. Devem ser suaves, temporizadas e independentes da taxa de quadros.
+
+## 6.1 Princípio de temporização
+
+- A animação deve usar tempo decorrido real (`Instant` ou mecanismo equivalente), não contagem fixa de quadros.
+- Deve acompanhar o ciclo de frames do Iced/compositor.
+- A duração deve permanecer consistente em monitores de 60, 120, 144 Hz ou outras taxas suportadas.
+- Não usar `sleep`, temporizadores bloqueantes nem loops ocupados para animar.
+
+## 6.2 Fundo
+
+- O fundo começa a surgir em `t = 0`.
+- Deve fazer fade de transparência zero até a opacidade configurada.
+- Duração padrão: `260 ms`.
+
+## 6.3 Folha
+
+- A animação da folha começa aproximadamente **200 ms depois** do início da animação do fundo.
+- Duração padrão do crescimento: `460 ms`.
+- Escala inicial: `85%` da largura e altura finais.
+- Escala final: `100%`.
+- Curva padrão: `ease_out_cubic`.
+
+## 6.4 Deslocamento vertical — requisito aprovado
+
+O centro da folha começa deslocado para baixo em **25% da altura FINAL da folha**, em relação ao centro da tela.
+
+Sequência obrigatória:
+
+1. A folha inicia em 85% do tamanho final.
+2. Seu centro está 25% da altura final abaixo do centro da tela.
+3. Enquanto cresce até atingir 95% do tamanho final, mantém esse deslocamento vertical.
+4. Ao atingir 95% do tamanho final, começa a transição de posição.
+5. Durante os últimos 5% de crescimento (de 95% a 100%), a folha desliza progressivamente até o centro exato da tela.
+6. Ao terminar, tamanho e posição devem estar no valor final: 100% e deslocamento vertical zero.
+
+O deslocamento NÃO é 25% da altura atual animada; é 25% da altura final da folha. Isso mantém a distância de deslocamento consistente durante a expansão.
+
+A escala horizontal e vertical deve evoluir proporcionalmente, sem deformar o painel.
+
+## 6.5 Opacidade do conteúdo
+
+- Texto, ícones, controles e widgets devem acompanhar o aparecimento da folha.
+- Por padrão, a opacidade dos elementos internos acompanha o progresso da animação da folha.
+- O conteúdo não deve aparecer abruptamente antes da folha.
+
+## 6.6 Valores e curvas configuráveis
+
+A configuração deve permitir alterar:
+
+- curva/easing;
+- duração do fade do fundo;
+- atraso antes da folha;
+- duração do crescimento;
+- escala inicial;
+- escala em que começa o assentamento/centralização;
+- deslocamento vertical inicial em percentual;
+- sincronização da opacidade interna.
+
+Curvas aceitas inicialmente: `linear`, `ease_out_cubic`, `ease_out_quart` e `ease_in_out_cubic`.
+
+## 6.7 Animação de fechamento
+
+O comportamento exato de fechamento animado ainda está **A DEFINIR**. A abertura definida acima é obrigatória. Como padrão de UX, recomenda-se uma animação curta de saída coerente com a abertura, mas a duração, direção e possibilidade de desativá-la devem ser confirmadas antes de se tornarem requisito rígido.
+
+---
+
+# 7. Interface e modos de apresentação
+
+## 7.1 Estrutura da folha
+
+A composição principal deve reservar espaço para:
+
+1. cabeçalho/título;
+2. subtítulo ou texto auxiliar;
+3. seletor de modo de visualização;
+4. campo de pesquisa;
+5. área rolável com aplicativos e pastas;
+6. estado vazio quando a pesquisa não encontrar resultados.
+
+A ordem e espaçamento devem ser configuráveis quando fizer sentido.
+
+## 7.2 Três modos obrigatórios
+
+O usuário deve poder alternar entre três formas de visualizar a biblioteca:
+
+- **Ícones (`icons`):** grade de ícones, mais próxima do Launchpad.
+- **Cartões (`cards`):** cartões com ícone, nome e metadados resumidos.
+- **Lista (`list`):** linhas compactas com ícone e detalhes.
+
+O modo padrão inicial é `icons`.
+
+A troca de modo não deve alterar a organização subjacente nem os dados da biblioteca.
+
+## 7.3 Valores padrão do modo Ícones
+
+| Parâmetro | Valor |
+|---|---:|
+| Colunas | `6` |
+| Espaçamento horizontal | `26` logical px |
+| Espaçamento vertical | `28` logical px |
+| Largura do tile | `98` logical px |
+| Tamanho do ícone | `72` logical px |
+| Raio do ícone | `20` logical px |
+| Borda do ícone | `#FFFFFF`, opacidade `0.18`, largura `1.0` |
+| Glifo substituto | `28` logical px |
+| Fonte do nome | `13` logical px |
+| Espaço ícone/nome | `9` logical px |
+
+## 7.4 Valores padrão do modo Cartões
+
+| Parâmetro | Valor |
+|---|---:|
+| Colunas | `3` |
+| Espaçamento horizontal/vertical | `16` / `16` logical px |
+| Largura do cartão | `255` logical px |
+| Padding | `15` logical px |
+| Tamanho do ícone | `52` logical px |
+| Raio do ícone | `15` logical px |
+| Escala do glifo substituto | `0.40` |
+| Espaço ícone/texto | `14` logical px |
+| Fonte do título | `16` logical px |
+| Fonte da descrição | `12` logical px |
+| Fonte da categoria | `11` logical px |
+| Espaçamento entre textos | `5` logical px |
+| Superfície | `#30363F`, opacidade `0.48` |
+| Borda | `#E6EBFA`, opacidade `0.08`, largura `1.0` |
+| Raio da superfície | `16` logical px |
+
+## 7.5 Valores padrão do modo Lista
+
+| Parâmetro | Valor |
+|---|---:|
+| Espaçamento entre linhas | `8` logical px |
+| Padding vertical/horizontal | `10` / `14` logical px |
+| Tamanho do ícone | `38` logical px |
+| Raio do ícone | `11` logical px |
+| Glifo substituto | `15` logical px |
+| Fonte do título | `15` logical px |
+| Fonte da categoria | `12` logical px |
+| Espaçamento entre textos | `3` logical px |
+| Espaço ícone/texto | `14` logical px |
+| Glifo de expansão | `›`, tamanho `22` logical px |
+| Superfície | `#30363F`, opacidade `0.48` |
+| Borda | `#E6EBFA`, opacidade `0.08`, largura `1.0` |
+| Raio da superfície | `16` logical px |
+
+## 7.6 Pesquisa
+
+A interface deve conter campo de pesquisa integrado à biblioteca.
+
+Requisitos de produto:
+
+- pesquisa rápida, incremental e sem botão de confirmação;
+- pesquisa sobre aplicativos descobertos;
+- resultados apresentados no modo de visualização selecionado;
+- estado vazio configurável;
+- não bloquear a thread da interface durante operações de busca ou atualização da biblioteca.
+
+A pesquisa fuzzy deve ser adotada ou avaliada para tornar a busca tolerante a pequenas diferenças de escrita.
+
+**Campos exatos pesquisáveis, priorização dos resultados, tratamento de acentos e comportamento de busca dentro de pastas são decisões a formalizar na etapa da biblioteca real.** Como direção, devem ser considerados nome, nome genérico, descrição, categoria e palavras-chave do `.desktop`.
+
+## 7.7 Cores e tipografia padrão
+
+| Elemento | Valor |
+|---|---|
+| Texto primário | `#F0F2FA` |
+| Texto secundário | `#A6B0C2` |
+| Título | `29` logical px |
+| Subtítulo | `14` logical px |
+| Espaço título/subtítulo | `5` logical px |
+| Espaço cabeçalho/conteúdo | `16` logical px |
+| Espaço entre seções | `24` logical px |
+
+Os textos padrão podem ser em inglês no template inicial, mas devem ser configuráveis. Uma estratégia de localização/i18n completa ainda está **A DEFINIR**.
+
+---
+
+# 8. Biblioteca real de aplicativos
+
+Esta seção define o objetivo funcional futuro. A presença nesta especificação não significa que a descoberta e o lançamento reais já estejam implementados.
+
+## 8.1 Descoberta de aplicativos
+
+O lançador deve descobrir aplicativos gráficos instalados no ambiente Linux usando a hierarquia XDG/Freedesktop, incluindo diretórios de aplicativos do usuário e do sistema.
+
+A implementação deve considerar pelo menos:
+
+- `$XDG_DATA_HOME/applications`;
+- diretórios `applications` correspondentes aos caminhos de `$XDG_DATA_DIRS`;
+- caminhos padrão quando as variáveis XDG não estiverem definidas.
+
+A descoberta deve interpretar os arquivos `.desktop` usando biblioteca adequada e tratar corretamente os campos definidos pela especificação Freedesktop.
+
+A biblioteca deve filtrar entradas que não devam aparecer no menu, incluindo os casos aplicáveis de `Hidden=true` e `NoDisplay=true`, além de respeitar disponibilidade e visibilidade por ambiente quando possível.
+
+## 8.2 Metadados de aplicativo
+
+A estrutura interna de um aplicativo deve poder representar, conforme os dados disponíveis:
+
+- identificador estável do desktop entry;
+- nome localizado e nome genérico;
+- comentário/descrição;
+- categorias;
+- palavras-chave;
+- nome ou caminho do ícone;
+- origem do `.desktop`;
+- estado de disponibilidade;
+- metadados necessários ao lançamento seguro.
+
+Não depender de um nome de aplicativo como identificador único. A identidade deve ser estável o suficiente para preservar pastas e ordenação entre execuções.
+
+## 8.3 Ícones
+
+- Resolver nomes de ícones de acordo com o tema de ícones ativo no ambiente Linux.
+- Preferir recursos de alta resolução compatíveis com o tamanho exibido.
+- Aceitar formatos raster e SVG quando suportados.
+- Fornecer fallback visual quando o ícone estiver ausente ou inválido.
+- Não buscar ícones pela internet automaticamente.
+- Decodificar e cachear ícones para evitar trabalho repetido durante a renderização.
+
+## 8.4 Iniciar aplicativos
+
+- O clique/ação de ativação deve iniciar o aplicativo associado ao desktop entry.
+- Preferir GIO ou mecanismo equivalente que implemente corretamente a semântica do desktop entry.
+- **Não** executar o conteúdo de `Exec` por meio de `sh -c` ou shell concatenado manualmente.
+- Respeitar, quando suportado, terminal, argumentos, variáveis de ambiente, DBus activation e comportamento definidos pelo desktop entry.
+- Falhas de lançamento devem ser tratadas sem encerrar o Ali Glass; apresentar feedback apropriado e registrar detalhes úteis.
+
+---
+
+# 9. Pastas e grupos de aplicativos
+
+## 9.1 Objetivo
+
+O lançador deve permitir ao usuário construir uma biblioteca própria usando pastas/grupos, com interação visual inspirada no agrupamento de aplicativos do Android/Samsung.
+
+Pastas/grupos são parte central do produto, não apenas categorias derivadas dos arquivos `.desktop`.
+
+## 9.2 Operações esperadas
+
+A funcionalidade completa deve permitir:
+
+- criar uma pasta/grupo;
+- nomear e renomear uma pasta;
+- abrir e fechar a pasta;
+- adicionar aplicativos a uma pasta;
+- remover aplicativos de uma pasta;
+- mover aplicativos entre pastas e a área principal;
+- reorganizar a ordem dos aplicativos;
+- reorganizar a ordem das pastas;
+- iniciar um aplicativo a partir da grade principal ou de uma pasta;
+- manter a organização depois de fechar e reabrir o lançador.
+
+Arrastar e soltar deve ser a interação visual principal para organizar itens, desde que seja implementado de maneira acessível e previsível. Deve haver alternativa por menu/contexto/ação explícita se drag-and-drop não for possível.
+
+## 9.3 Representação visual de pastas
+
+A pasta deve ser um item da grade/lista/cartões e indicar visualmente que contém outros aplicativos. Uma prévia em miniatura dos ícones internos é desejável para aproximar-se do comportamento de pastas de lançadores móveis.
+
+Detalhes como número de ícones na prévia, animação de abertura, grade interna, limite de aplicativos e possibilidade de rolagem são **A DEFINIR**.
+
+## 9.4 Decisões ainda pendentes para pastas
+
+- Pastas aninhadas: **A DEFINIR**; não implementar sem decisão explícita.
+- Um mesmo aplicativo pode aparecer em mais de uma pasta e também na raiz: **A DEFINIR**.
+- Política ao desinstalar um aplicativo que está em uma pasta: **A DEFINIR**.
+- Tags além das pastas: a ideia apareceu na exploração inicial, mas pastas/grupos são o requisito confirmado. Tags não são obrigatórias na primeira versão funcional.
+- Critério para remover automaticamente pastas vazias: **A DEFINIR**.
+
+---
+
+# 10. Persistência dos dados
+
+## 10.1 Separar preferências de organização
+
+O arquivo `config.toml` deve conter **preferências e parâmetros do programa**: aparência, geometria, animações, backend, comportamento e apresentação.
+
+A organização pessoal da biblioteca não deve ser misturada ao `config.toml`.
+
+Deve existir um arquivo de dados separado para ordem, pastas/grupos e associações de aplicativos. Nome recomendado: `library.toml` ou `layout.toml`, dentro de `~/.config/ali-glass/`. O nome e o schema final ficam **A DEFINIR** quando a persistência da biblioteca for implementada.
+
+## 10.2 Requisitos de persistência
+
+- Preservar nomes e IDs de pastas.
+- Preservar ordem de itens.
+- Preservar associação app/pasta.
+- Não perder a organização quando um aplicativo for temporariamente indisponível.
+- Atualizar entradas descobertas quando aplicativos forem instalados/atualizados/removidos.
+- Evitar sobrescrever dados de organização em caso de erro de leitura ou gravação.
+- Preferir gravação atômica e permissões restritas.
+
+---
+
+# 11. Arquivo de configuração TOML
+
+## 11.1 Caminho
+
+Caminho preferido:
+
+```text
+$XDG_CONFIG_HOME/ali-glass/config.toml
+```
+
+Se `XDG_CONFIG_HOME` não estiver definido ou não for um caminho absoluto:
+
+```text
+~/.config/ali-glass/config.toml
+```
+
+## 11.2 Primeira execução e defaults
+
+- O projeto deve manter um template padrão embutido no executável, recomendado em `config/default.toml`.
+- Na primeira execução, criar o diretório e copiar o template para o caminho do usuário.
+- Nunca sobrescrever automaticamente um arquivo de configuração existente.
+- Se faltarem chaves, preencher os valores ausentes em memória usando os defaults embutidos.
+- Campos desconhecidos, versões de schema incompatíveis e valores inválidos devem gerar diagnóstico claro.
+- Quando o arquivo for inválido, preservar o arquivo original. O programa deve recorrer aos defaults seguros ou abortar com mensagem clara, conforme o tipo de erro; nunca destruir ou reescrever silenciosamente a configuração do usuário.
+- A configuração é carregada uma vez na inicialização. Alterações exigem reiniciar o lançador na primeira implementação.
+- Recarga a quente pode ser adicionada futuramente, mas não é requisito inicial.
+
+## 11.3 Permissões
+
+Em sistemas Unix:
+
+- diretório de configuração: preferencialmente `0700`;
+- arquivo `config.toml`: preferencialmente `0600`;
+- criação segura sem sobrescrever arquivo existente;
+- escrita temporária, se usada, deve ser resistente a colisões e links simbólicos.
+
+## 11.4 Versionamento
+
+O arquivo deve incluir `schema_version` (atualmente proposto como `1`). Mudanças incompatíveis de estrutura precisam de migração explícita ou fallback seguro, sem destruir as preferências do usuário.
+
+## 11.5 Seções e parâmetros obrigatórios
+
+O TOML deve cobrir, no mínimo, estas seções:
+
+### `schema_version`
+
+Versão do schema do arquivo.
+
+### `[launcher]`
+
+- `namespace`: namespace da superfície Wayland, default `ali-launcher`.
+- `close_on_escape`: fechar com Escape, default `true`.
+- `close_on_backdrop_click`: fechar ao clicar fora, default `true`.
+
+### `[backend]`
+
+- `mode`: `auto`, `layer_shell` ou `window`.
+- **Padrão aprovado:** `auto`.
+
+### `[layer_shell]`
+
+- `layer`: padrão `overlay`;
+- `output`: padrão `active`; deve permitir nome de saída e, se suportado, `all`;
+- `keyboard_interactivity`: padrão `exclusive`;
+- `exclusive_zone`;
+- margens superior, direita, inferior e esquerda;
+- largura e altura da superfície;
+- âncoras (`top`, `bottom`, `left`, `right`);
+- transparência de eventos.
+
+### `[window_fallback]`
+
+- `enabled`;
+- `fullscreen`;
+- `decorations`;
+- `transparent`;
+- `resizable`;
+- `position`;
+- `initial_width` e `initial_height`.
+
+O fallback padrão deve ser uma janela fullscreen transparente, sem decoração e não redimensionável.
+
+### `[rendering]`
+
+- `antialiasing`;
+- futuras opções de renderer/adaptador, apenas se houver necessidade comprovada.
+
+### `[layout]`
+
+- `screen_fraction = 0.80`;
+- `preserve_screen_aspect_ratio = true`;
+- `max_width = 3072.0`;
+- `max_height = 1728.0`;
+- `max_size_unit = "logical_pixels"`;
+- `padding_left`, `padding_right`, `padding_top`, `padding_bottom`, todos `0.10` por padrão.
+
+### `[animation]`
+
+- `easing = "ease_out_cubic"`;
+- `backdrop_fade_ms = 260`;
+- `sheet_delay_ms = 200`;
+- `sheet_growth_ms = 460`;
+- `sheet_initial_scale = 0.85`;
+- `sheet_settle_start_scale = 0.95`;
+- `sheet_initial_vertical_offset_percent = 25.0`;
+- `content_follows_sheet_opacity = true`.
+
+### `[background]`
+
+- `covers_output = true`;
+- cor `#090A0D`;
+- opacidade `0.46`.
+
+### `[sheet]`
+
+- cor `#1B1E25`;
+- opacidade `0.94`;
+- forma `superellipse`;
+- expoente `4.4`;
+- segmentos por canto `24`;
+- proporção do raio `0.035`;
+- raio mínimo `24.0`;
+- raio máximo `42.0`;
+- cor, opacidade e espessura da borda.
+
+### `[sheet.shadow]`
+
+- ativação;
+- cor;
+- número de camadas;
+- opacidade por camada;
+- expansão inicial e incremento;
+- deslocamento vertical inicial e incremento.
+
+### `[sheet.top_highlight]`
+
+- ativação;
+- cor;
+- opacidade;
+- largura;
+- offset vertical;
+- frações inicial e final da largura.
+
+### `[colors]`
+
+- `text_primary = "#F0F2FA"`;
+- `text_secondary = "#A6B0C2"`.
+
+### `[ui]`
+
+- `default_view = "icons"`;
+- título/cabeçalho;
+- subtítulo;
+- placeholder da pesquisa;
+- texto de estado vazio;
+- tamanhos tipográficos;
+- espaçamentos do cabeçalho e das seções.
+
+### `[ui.search]`
+
+- fonte;
+- padding vertical/horizontal;
+- raio;
+- cor e opacidade de fundo;
+- cor, opacidade e largura da borda;
+- cor e opacidade de seleção.
+
+### `[ui.mode_switch]`
+
+- rótulos para Ícones, Cartões e Lista;
+- gap;
+- tipografia;
+- padding;
+- raio;
+- cores/opacidades ativo, inativo e hover;
+- borda.
+
+### `[ui.icons]`
+
+- colunas;
+- espaçamentos horizontal/vertical;
+- largura do tile;
+- tamanho do ícone;
+- raio;
+- borda;
+- tamanho de glifo substituto;
+- fonte do rótulo;
+- distância entre ícone e rótulo.
+
+### `[ui.cards]`
+
+- colunas;
+- espaçamentos;
+- largura e padding;
+- tamanho/raio do ícone;
+- escala de glifo;
+- distâncias entre ícone e texto;
+- fontes de título, descrição e categoria;
+- espaçamento interno;
+- cor/opacidade da superfície;
+- borda;
+- raio da superfície.
+
+### `[ui.list]`
+
+- espaçamento entre linhas;
+- padding vertical/horizontal;
+- tamanho/raio do ícone;
+- glifo substituto;
+- fontes;
+- distâncias entre textos;
+- glifo de expansão e tamanho;
+- cor/opacidade da superfície;
+- borda;
+- raio da superfície.
+
+## 11.6 Desempenho da configuração
+
+A arquitetura deve seguir este fluxo:
+
+```text
+config.toml
+    ↓ (uma vez na inicialização)
+TOML parser + Serde
+    ↓
+validação e merge com defaults
+    ↓
+estruturas Rust tipadas em memória
+    ↓
+UI / geometria / animação / renderer
+```
+
+- A leitura do TOML não deve acontecer por frame.
+- A desserialização não deve acontecer dentro de `view`, `draw`, `update` de animação ou callback de renderização.
+- Os módulos devem receber referências às estruturas tipadas necessárias.
+- Cores e outros valores que exigem conversão devem ser convertidos/cacheados na inicialização, quando possível.
+- A configuração deve ser clonada apenas quando necessário; evitar cópias grandes por quadro.
+
+Ler o TOML na inicialização e consultar a configuração já carregada em memória não deve causar perda de desempenho perceptível.
+
+---
+
+# 12. Arquitetura de software desejada
+
+A estrutura exata pode evoluir, mas as responsabilidades devem permanecer separadas. Uma organização de referência:
+
+```text
+ali-glass/
+├── Cargo.toml
+├── Cargo.lock
+├── config/
+│   └── default.toml
+├── DOC/
+│   ├── ALI_GLASS_SPEC.md       # requisitos normativos e estáveis
+│   └── 01_PROJECT_STATUS.md    # primeiro snapshot de progresso; próximo: 02_...
+├── docs/
+│   └── design-decisions.md
+└── src/
+    ├── main.rs                 # inicialização e escolha de backend
+    ├── config.rs               # TOML, defaults, validação e XDG
+    ├── animation.rs            # relógio e progressos de animação
+    ├── geometry.rs             # geometria responsiva da folha
+    ├── scene.rs                # fundo, folha, bordas, sombras e superellipse
+    ├── ui.rs                   # layout, widgets e modos de apresentação
+    ├── apps/                   # descoberta, modelo, ícones e lançamento
+    ├── library/                # pastas, ordenação e persistência
+    └── search/                 # indexação e busca
+```
+
+Os diretórios `apps`, `library` e `search` representam a separação desejada para a implementação completa; não indicam que esses módulos já existam.
+
+### Responsabilidades
+
+- `main.rs`: ler configuração, selecionar backend, iniciar a aplicação e tratar fallback.
+- `config.rs`: localizar, carregar, mesclar, validar e expor configuração.
+- `animation.rs`: animações baseadas em tempo e curvas configuradas.
+- `geometry.rs`: dimensões finais, escala animada, deslocamento e centralização.
+- `scene.rs`: composição GPU do backdrop e da folha.
+- `ui.rs`: estrutura visual e três modos de apresentação.
+- `apps/`: descobrir e representar aplicativos, resolver ícones e iniciar processos via APIs apropriadas.
+- `library/`: grupos/pastas, ordenação e persistência das escolhas do usuário.
+- `search/`: pesquisa incremental e índice de metadados.
+
+---
+
+# 13. Desempenho e suavidade
+
+## 13.1 Renderização
+
+- Usar Iced com renderer `wgpu`.
+- Priorizar aceleração de GPU disponível no sistema.
+- Antialiasing habilitado por padrão.
+- Não realizar I/O síncrono durante renderização.
+- Não fazer parsing de TOML durante animações.
+- Evitar alocações repetitivas e decodificação de ícones a cada quadro.
+- Cachear texturas/ícones depois de carregados.
+- Executar descoberta de aplicativos e leitura de arquivos fora do caminho crítico de renderização.
+
+## 13.2 Animações
+
+- Usar o relógio monotônico e timestamps de frame.
+- Não depender de FPS fixo para calcular posição/escala.
+- Não usar loops de busy-wait.
+- Não bloquear a thread da UI com operações de disco, descoberta de aplicativos ou decodificação pesada.
+
+## 13.3 Metas
+
+A experiência deve ser visualmente suave na máquina de referência e adaptar-se à taxa de atualização da saída.
+
+Meta de referência: manter animações fluidas a 60 Hz e aproveitar taxas maiores quando disponíveis, sem impor um teto artificial de 60 FPS.
+
+Medições reais de uso de CPU/GPU, latência de abertura e consumo de memória devem ser registradas no documento de estado durante testes. Não inventar benchmarks sem medição.
+
+## 13.4 Perfil de release
+
+O perfil inicial de release usa:
+
+- `opt-level = 3`;
+- LTO thin;
+- `codegen-units = 1`;
+- remoção de símbolos (`strip = "symbols"`);
+- `panic = "abort"`.
+
+Mudanças nesse perfil devem ser justificadas por testes, tamanho ou desempenho.
+
+---
+
+# 14. Segurança e confiabilidade
+
+O Ali Glass deve ser tratado como aplicativo desktop comum, executado com os privilégios do usuário.
+
+Requisitos:
+
+- não exigir `sudo` para compilar, executar ou instalar em escopo de usuário;
+- não criar serviços de sistema, daemons, timers ou autostart sem consentimento explícito;
+- não coletar telemetria;
+- não estabelecer conexões de rede sem necessidade e consentimento explícito;
+- não coletar credenciais ou acessar keyrings sem uma funcionalidade futura que justifique e seja aprovada;
+- tratar nomes, comentários, categorias, ícones e outros metadados dos `.desktop` como dados não confiáveis;
+- não executar `Exec` concatenando texto em shell;
+- validar caminhos e valores vindos da configuração;
+- preservar arquivos do usuário em caso de erro;
+- utilizar escrita atômica/segura para dados persistentes;
+- não executar scripts de build ou dependências com privilégios administrativos.
+
+Dependências devem ser mantidas no `Cargo.lock` para builds reproduzíveis. Auditorias automatizadas de dependências devem fazer parte da manutenção, por exemplo com `cargo audit`, quando disponível.
+
+---
+
+# 15. Critérios de aceitação do produto
+
+A versão completa só deve ser considerada alinhada a esta especificação quando os critérios abaixo forem atendidos e testados.
+
+## 15.1 Backend e monitor
+
+- [ ] No Hyprland, abrir como layer-shell no layer Overlay por padrão.
+- [ ] Selecionar a saída ativa/focada.
+- [ ] Capturar teclado no modo configurado (padrão exclusivo).
+- [ ] Em `backend.mode = "auto"`, usar fallback fullscreen se layer-shell falhar e fallback estiver habilitado.
+- [ ] Em modo `layer_shell`, não abrir janela alternativa silenciosamente.
+- [ ] Em modo `window`, usar a janela configurada.
+
+## 15.2 Geometria
+
+- [ ] Fundo cobre toda a saída.
+- [ ] Folha final centralizada.
+- [ ] Folha usa 80% da saída, respeitando o máximo 3072 × 1728 logical px.
+- [ ] Em 3840 × 2160 logical px, a folha final é 3072 × 1728 logical px.
+- [ ] Proporção da saída preservada.
+- [ ] Padding interno de 10% em cada borda por padrão.
+- [ ] Redimensionar a saída recalcula dimensões.
+
+## 15.3 Animação
+
+- [ ] Fundo inicia com fade-in.
+- [ ] Folha começa 200 ms depois do início do fundo.
+- [ ] Folha começa em 85% do tamanho final.
+- [ ] Centro começa 25% da altura final abaixo do centro da tela.
+- [ ] Deslocamento permanece até a folha atingir 95% do tamanho final.
+- [ ] Centralização ocorre durante os últimos 5% de crescimento.
+- [ ] Folha termina com escala 100% e centro exato da tela.
+- [ ] Conteúdo acompanha a opacidade da folha.
+- [ ] Movimento é baseado em tempo e não em número fixo de quadros.
+
+## 15.4 Visualização
+
+- [ ] Fundo translúcido neutro.
+- [ ] Folha com cantos superellipse suaves.
+- [ ] Borda, sombras e brilho configuráveis.
+- [ ] Modo Ícones funcional.
+- [ ] Modo Cartões funcional.
+- [ ] Modo Lista funcional.
+- [ ] Pesquisa filtra os itens apresentados.
+- [ ] Layout respeita o padding virtual interno.
+
+## 15.5 Configuração
+
+- [ ] Primeira execução cria `config.toml` sem sobrescrever arquivo existente.
+- [ ] Caminho XDG é respeitado.
+- [ ] Defaults são aplicados a chaves ausentes.
+- [ ] Valores inválidos geram mensagem clara e não corrompem a configuração.
+- [ ] Alterar valores configuráveis não exige recompilar o programa.
+- [ ] Nenhum acesso a disco/desserialização TOML ocorre por frame.
+
+## 15.6 Biblioteca real
+
+- [ ] Descoberta de `.desktop` nos diretórios XDG.
+- [ ] Ícones reais resolvidos pelo tema do sistema.
+- [ ] Pesquisa sobre metadados dos aplicativos.
+- [ ] Aplicativos são iniciados sem shell manual.
+- [ ] Pastas criadas, renomeadas, abertas e fechadas.
+- [ ] Aplicativos movidos entre raiz e pastas.
+- [ ] Ordem e grupos persistem depois de reiniciar.
+
+---
+
+# 16. Testes exigidos
+
+## 16.1 Testes unitários de geometria
+
+Cobrir, no mínimo:
+
+- preservação da proporção em 16:9;
+- preservação da proporção em ultrawide;
+- aplicação do limite 3072 × 1728;
+- cálculo de 3072 × 1728 para uma saída 3840 × 2160;
+- início em 85%;
+- deslocamento inicial de 25% da altura final;
+- início da centralização ao atingir 95%;
+- centralização final exata;
+- entradas de dimensão zero ou inválida tratadas com segurança.
+
+## 16.2 Testes unitários de animação
+
+- endpoints de cada curva;
+- durações zero;
+- atraso da folha;
+- fade de fundo;
+- progressão e fim da animação;
+- independência da taxa de frames.
+
+## 16.3 Testes de configuração
+
+- parse do template padrão;
+- criação do arquivo na primeira execução;
+- não sobrescrever arquivo existente;
+- merge de chaves ausentes com defaults;
+- rejeitar versão de schema desconhecida;
+- validar cores, opacidades, dimensões e enumerações;
+- preservar configuração inválida original;
+- validar permissões de arquivo/diretório em Unix.
+
+## 16.4 Testes de integração/aceitação
+
+No CachyOS/Hyprland:
+
+- testar layer-shell Overlay;
+- testar seleção do monitor focado;
+- testar fallback de janela;
+- testar escala e HiDPI;
+- testar tela 4K e ultrawide, se disponíveis;
+- verificar captura do teclado e fechamento;
+- observar fluidez sem presumir FPS ou consumo não medidos.
+
+---
+
+# 17. Escopo e decisões pendentes
+
+Os seguintes temas ainda precisam de decisões específicas antes de serem tratados como requisitos rígidos:
+
+1. **Pastas aninhadas:** permitir ou não uma pasta dentro de outra.
+2. **Duplicação de aplicativos:** permitir o mesmo app na raiz e em múltiplas pastas.
+3. **Prévia de pasta:** quantidade e disposição dos ícones na miniatura.
+4. **Abertura de pasta:** tamanho, animação, comportamento de retorno e fechamento.
+5. **Tags:** se serão adicionadas além das pastas.
+6. **Categorias automáticas:** filtros baseados nas categorias Freedesktop e seu lugar na UI.
+7. **Ordenação:** manual, alfabética, por categoria, frequência/recência ou combinação.
+8. **Favoritos e recentes:** necessidade e posição na interface.
+9. **Persistência do modo de visualização:** se a última escolha do usuário deve substituir o default do TOML.
+10. **Fechamento animado:** curva, duração e reversão da abertura.
+11. **Localização:** idioma padrão e estratégia de tradução.
+12. **Blur do wallpaper:** integração futura opcional com Hyprland.
+13. **Atalho global:** mecanismo de ativação do lançador; provavelmente será configurado pelo Hyprland, mas ainda não há integração própria aprovada.
+14. **Política de atualização da biblioteca:** atualização ao abrir, monitoramento de diretórios ou comando manual.
+15. **Critério de remoção de entradas obsoletas:** comportamento quando um aplicativo é desinstalado.
+
+A IA não deve inventar respostas definitivas para esses pontos. Pode propor opções e recomendações, mas deve marcar a decisão como pendente até confirmação do usuário.
+
+---
+
+# 18. Diretrizes de desenvolvimento para a próxima IA
+
+Ao continuar o projeto:
+
+1. Ler esta especificação e também o `NN_PROJECT_STATUS.md` de maior prefixo numérico dentro de `DOC/`.
+2. Inspecionar o estado real do repositório antes de editar qualquer arquivo.
+3. Não presumir que os patches de conversas anteriores ainda estão aplicados; verificar o conteúdo atual.
+4. Não substituir arquivos completos quando uma alteração localizada for suficiente.
+5. Ao entregar correções, disponibilizar preferencialmente apenas os arquivos novos/modificados, preservando os caminhos relativos do projeto.
+6. Informar exatamente quais arquivos foram alterados e por quê.
+7. Nunca afirmar que compilou, testou ou executou algo sem realmente fazê-lo.
+8. Solicitar ao usuário os resultados de `cargo check`, `cargo test` ou execução quando o ambiente da IA não permitir validar.
+9. Manter `cargo check` e `cargo test` verdes antes de avançar para novas funcionalidades, sempre que possível.
+10. Ao concluir uma etapa relevante, criar o próximo snapshot `NN_PROJECT_STATUS.md` dentro de `DOC/`, incrementando o prefixo numérico, preservando snapshots anteriores e registrando apenas testes realmente executados e pendências.
+11. Atualizar esta especificação somente quando requisitos ou decisões forem alterados/aprovados.
+12. Preservar a configuração TOML como interface principal de personalização; evitar espalhar constantes visuais pelo código.
+13. Não introduzir dependências grandes sem justificar seu papel, custo, maturidade e impacto na compilação.
+14. Não trocar Iced/wgpu/layer-shell sem apresentar uma justificativa técnica e discutir a mudança com o usuário.
+
+---
+
+# 19. Histórico de alterações desta especificação
+
+| Versão | Data | Alteração |
+|---|---|---|
+| 1.0 | 19/12/2026 | Primeira consolidação da visão, arquitetura, geometria, animações, aparência, configuração TOML, biblioteca de aplicativos, pastas, desempenho, segurança e critérios de aceitação. Inclui limite máximo aprovado de 3072 × 1728 logical px e deslocamento inicial de 25%. |
+| 1.1 | 19/12/2026 | Define a pasta `DOC/` para os documentos de referência e a convenção de snapshots numerados `NN_PROJECT_STATUS.md`; o status inicial é `01_PROJECT_STATUS.md`. |
+
+---
+
+## Resumo normativo
+
+O Ali Glass deve ser um lançador/biblioteca visual de aplicativos Linux, escrito em Rust, baseado em Iced + wgpu e integrado preferencialmente ao Hyprland via layer-shell. Deve apresentar um backdrop fullscreen translúcido e uma folha centralizada, com proporção da saída, dimensão de 80% limitada a 3072 × 1728 logical px, padding interno padrão de 10%, cantos superellipse e animação de entrada definida nesta especificação. Deve oferecer visualizações em ícones, cartões e lista, pesquisa e, na versão funcional completa, descoberta de aplicativos `.desktop`, ícones reais, execução segura, pastas/grupos criados e organizados pelo usuário e persistência da biblioteca. Os principais parâmetros devem ser lidos de `~/.config/ali-glass/config.toml` (respeitando XDG), carregados uma vez para estruturas Rust em memória e nunca consultados no ciclo de renderização.
