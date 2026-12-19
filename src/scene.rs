@@ -24,24 +24,9 @@ impl<Message> Program<Message> for Backdrop<'_> {
         _cursor: iced::mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
-        let geometry = OverlayGeometry::calculate(
-            bounds.size(),
-            self.animation,
-            &self.config.layout,
-            &self.config.animation,
-        );
-
         if self.config.background.covers_output {
-            // Keep the backdrop outside the sheet's opacity-group bounds so the
-            // final destination-multiply pass only affects the sheet group.
-            let (shadow_side, shadow_top, shadow_bottom) =
-                sheet_shadow_extents(&self.config.sheet);
-            let group = Rectangle {
-                x: geometry.left - shadow_side,
-                y: geometry.top - shadow_top,
-                width: geometry.width + shadow_side * 2.0,
-                height: geometry.height + shadow_top + shadow_bottom,
-            };
+            // BackdropLayer always covers the complete output. Its geometry and
+            // opacity are independent from the sheet and its future bounds.
             let color = config::color(&self.config.background.color);
             let backdrop_color = Color::from_rgba(
                 color.r,
@@ -49,41 +34,8 @@ impl<Message> Program<Message> for Backdrop<'_> {
                 color.b,
                 self.config.background.opacity * self.animation.backdrop,
             );
-            let left = group.x.clamp(0.0, bounds.width);
-            let top = group.y.clamp(0.0, bounds.height);
-            let right = (group.x + group.width).clamp(0.0, bounds.width);
-            let bottom = (group.y + group.height).clamp(0.0, bounds.height);
-            let regions = [
-                Rectangle { x: 0.0, y: 0.0, width: bounds.width, height: top },
-                Rectangle {
-                    x: 0.0,
-                    y: bottom,
-                    width: bounds.width,
-                    height: (bounds.height - bottom).max(0.0),
-                },
-                Rectangle {
-                    x: 0.0,
-                    y: top,
-                    width: left,
-                    height: (bottom - top).max(0.0),
-                },
-                Rectangle {
-                    x: right,
-                    y: top,
-                    width: (bounds.width - right).max(0.0),
-                    height: (bottom - top).max(0.0),
-                },
-            ];
-
-            for region in regions {
-                if region.width > 0.0 && region.height > 0.0 {
-                    let backdrop = Path::rectangle(
-                        Point::new(region.x, region.y),
-                        Size::new(region.width, region.height),
-                    );
-                    frame.fill(&backdrop, backdrop_color);
-                }
-            }
+            let backdrop = Path::rectangle(Point::new(0.0, 0.0), bounds.size());
+            frame.fill(&backdrop, backdrop_color);
         }
 
         vec![frame.into_geometry()]

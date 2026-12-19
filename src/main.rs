@@ -1,9 +1,10 @@
 mod animation;
 mod config;
+#[allow(dead_code)]
+mod compositor;
 mod easing;
 mod geometry;
 mod instance;
-mod opacity;
 mod scene;
 mod ui;
 
@@ -23,9 +24,10 @@ use iced_layershell::{
 
 use animation::AnimationClock;
 use config::AppConfig;
+use compositor::{LayerId, PresentationMode, SceneGraph};
 use geometry::OverlayGeometry;
 use scene::{Backdrop, SheetSurface, sheet_shadow_extents};
-use ui::{DemoApp, ViewMode, app_content};
+use ui::{DemoApp, ViewMode, app_header, app_presentation};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let _instance_guard = match instance::acquire()? {
@@ -186,6 +188,7 @@ struct Launcher {
     screen_size: Size,
     query: String,
     view_mode: ViewMode,
+    scene_graph: SceneGraph,
     demo_apps: &'static [DemoApp],
     config: AppConfig,
 }
@@ -197,6 +200,18 @@ impl Launcher {
             config.window_fallback.initial_width as f32,
             config.window_fallback.initial_height as f32,
         );
+        let mut scene_graph = SceneGraph::new(
+            match view_mode {
+                ViewMode::Icons => PresentationMode::Icons,
+                ViewMode::Cards => PresentationMode::Cards,
+                ViewMode::List => PresentationMode::List,
+            },
+            config.launcher.close_on_backdrop_click,
+        );
+        scene_graph.set_local_opacity(LayerId::Backdrop, config.background.opacity);
+        scene_graph.set_visibility(LayerId::Backdrop, config.background.covers_output);
+        scene_graph.set_local_opacity(LayerId::SheetSurface, config.sheet.opacity);
+
         Self {
             clock: AnimationClock::start(),
             // The compositor's first configure/resize event replaces this
@@ -204,6 +219,7 @@ impl Launcher {
             screen_size: initial_size,
             query: String::new(),
             view_mode,
+            scene_graph,
             demo_apps: ui::DEMO_APPS,
             config,
         }
@@ -232,7 +248,14 @@ fn update(state: &mut Launcher, message: Message) -> Task<Message> {
             }
         }
         Message::QueryChanged(query) => state.query = query,
-        Message::SetMode(mode) => state.view_mode = mode,
+        Message::SetMode(mode) => {
+            state.view_mode = mode;
+            state.scene_graph.set_presentation_mode(match mode {
+                ViewMode::Icons => PresentationMode::Icons,
+                ViewMode::Cards => PresentationMode::Cards,
+                ViewMode::List => PresentationMode::List,
+            });
+        }
         Message::Close | Message::ToggleRequested => return iced::exit(),
         Message::EscapePressed if state.config.launcher.close_on_escape => {
             return iced::exit();
@@ -282,12 +305,13 @@ fn view(state: &Launcher) -> Element<'_, Message> {
     let geometry = state.geometry();
     let animation = state.animation_progress();
 
-    let backdrop = iced::widget::canvas(Backdrop {
+    let backdrop: Element<'_, Message> = iced::widget::canvas(Backdrop {
         animation,
         config: &state.config,
     })
     .width(Fill)
-    .height(Fill);
+    .height(Fill)
+    .into();
 
     let click_to_close: Element<'_, Message> = if state.config.launcher.close_on_backdrop_click {
         mouse_area(
@@ -304,12 +328,31 @@ fn view(state: &Launcher) -> Element<'_, Message> {
             .into()
     };
 
-    let sheet = sheet_layer(state, geometry);
+    // Keep the sheet absent during its configured delay. Once it starts, its
+    // scale/position tracks run independently from the already-fading backdrop.
+    let mut root_layers = vec![
+        (LayerId::Backdrop, backdrop),
+        (LayerId::BackdropInput, click_to_close),
+    ];
+    if animation.sheet_started {
+        root_layers.push((LayerId::SheetAssemblyGroup, sheet_layer(state, geometry)));
+    }
 
-    stack![backdrop, click_to_close, sheet]
-        .width(Fill)
-        .height(Fill)
-        .into()
+    // The scene graph is the source of truth for deterministic root z-order.
+    let order = state.scene_graph.root_order();
+    root_layers.sort_by_key(|(id, _)| {
+        order.iter().position(|candidate| candidate == id).unwrap_or(usize::MAX)
+    });
+
+    stack(
+        root_layers
+            .into_iter()
+            .map(|(_, element)| element)
+            .collect::<Vec<_>>(),
+    )
+    .width(Fill)
+    .height(Fill)
+    .into()
 }
 
 fn sheet_layer(state: &Launcher, geometry: OverlayGeometry) -> Element<'_, Message> {
@@ -321,9 +364,18 @@ fn sheet_layer(state: &Launcher, geometry: OverlayGeometry) -> Element<'_, Messa
         left: geometry.width * layout.padding_left,
     };
 
-    let animation = state.animation_progress();
-    // Descendants keep their normal alpha; the final GPU draw fades the group.
-    let content = app_content(
+    // Header and active presentation are separate logical children of ContentLayer.
+    // Group opacity is intentionally not applied until the isolated GPU target
+    // is implemented; the retired destination-multiply primitive also modified
+    // the backdrop and therefore cannot be used with a fullscreen BackdropLayer.
+    let header = app_header(
+        state.view_mode,
+        &state.query,
+        1.0,
+        &state.config.ui,
+        &state.config.colors,
+    );
+    let presentation = app_presentation(
         state.view_mode,
         &state.query,
         state.demo_apps,
@@ -331,6 +383,10 @@ fn sheet_layer(state: &Launcher, geometry: OverlayGeometry) -> Element<'_, Messa
         &state.config.ui,
         &state.config.colors,
     );
+    let content = column![header, presentation]
+        .spacing(state.config.ui.section_spacing)
+        .width(Fill)
+        .height(Fill);
 
     let sheet_contents = container(content)
         .width(Length::Fixed(geometry.width))
@@ -370,20 +426,8 @@ fn sheet_layer(state: &Launcher, geometry: OverlayGeometry) -> Element<'_, Messa
     .width(Fill)
     .height(Fill);
 
-    let opacity_mask: Element<'_, Message> = if animation.sheet_opacity < 1.0 {
-        iced::widget::shader::Shader::new(opacity::SheetOpacityMask {
-            opacity: animation.sheet_opacity,
-        })
-        .width(Fill)
-        .height(Fill)
-        .into()
-    } else {
-        space::Space::new().width(Fill).height(Fill).into()
-    };
-
-    // The surface, shadows, and widgets are drawn before one final group-opacity operation.
     // `opaque` captures pointer events; it does not change visual opacity.
-    let sheet_group = stack![sheet_surface, opaque(content_layer), opacity_mask]
+    let sheet_group = stack![sheet_surface, opaque(content_layer)]
         .width(Length::Fixed(group_width))
         .height(Length::Fixed(group_height));
 

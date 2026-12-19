@@ -139,26 +139,15 @@ pub const DEMO_APPS: &[DemoApp] = &[
     },
 ];
 
-pub fn app_content<'a>(
+pub fn app_header<'a>(
     mode: ViewMode,
     query: &'a str,
-    apps: &'static [DemoApp],
     opacity: f32,
     settings: &'a UiConfig,
     text_colors: &TextColors,
 ) -> Element<'a, Message> {
     let primary = config::color(&text_colors.text_primary);
     let secondary = config::color(&text_colors.text_secondary);
-    let normalized_query = query.trim().to_lowercase();
-    let filtered: Vec<DemoApp> = apps
-        .iter()
-        .filter(|app| {
-            normalized_query.is_empty()
-                || app.name.to_lowercase().contains(&normalized_query)
-                || app.category.to_lowercase().contains(&normalized_query)
-        })
-        .copied()
-        .collect();
 
     let heading = row![
         column![
@@ -216,39 +205,53 @@ pub fn app_content<'a>(
             ),
         });
 
-    let items = match mode {
-        ViewMode::Icons => icons_view(&filtered, opacity, &settings.icons, primary),
-        ViewMode::Cards => cards_view(&filtered, opacity, &settings.cards, primary, secondary),
-        ViewMode::List => list_view(&filtered, opacity, &settings.list, primary, secondary),
-    };
-
-    let empty: Option<Element<'a, Message>> = if filtered.is_empty() {
-        Some(
-            text(settings.empty_state_text.as_str())
-                .size(settings.empty_state_font_size)
-                .color(fade(secondary, opacity))
-                .into(),
-        )
-    } else {
-        None
-    };
-
-    let body = match empty {
-        Some(empty_message) => column![
-            heading,
-            search,
-            container(empty_message).center_x(Fill).center_y(Fill)
-        ]
+    column![heading, search]
         .spacing(settings.section_spacing)
         .width(Fill)
-        .height(Fill),
-        None => column![heading, search, scrollable(items).height(Fill)]
-            .spacing(settings.section_spacing)
-            .width(Fill)
-            .height(Fill),
-    };
+        .into()
+}
 
-    body.into()
+pub fn app_presentation<'a>(
+    mode: ViewMode,
+    query: &str,
+    apps: &'static [DemoApp],
+    opacity: f32,
+    settings: &'a UiConfig,
+    text_colors: &TextColors,
+) -> Element<'a, Message> {
+    let primary = config::color(&text_colors.text_primary);
+    let secondary = config::color(&text_colors.text_secondary);
+    let normalized_query = query.trim().to_lowercase();
+    let filtered: Vec<DemoApp> = apps
+        .iter()
+        .filter(|app| {
+            normalized_query.is_empty()
+                || app.name.to_lowercase().contains(&normalized_query)
+                || app.category.to_lowercase().contains(&normalized_query)
+        })
+        .copied()
+        .collect();
+
+    if filtered.is_empty() {
+        container(
+            text(settings.empty_state_text.as_str())
+                .size(settings.empty_state_font_size)
+                .color(fade(secondary, opacity)),
+        )
+        .center_x(Fill)
+        .center_y(Fill)
+        .width(Fill)
+        .height(Fill)
+        .into()
+    } else {
+        let items = match mode {
+            ViewMode::Icons => icons_view(&filtered, opacity, &settings.icons, primary),
+            ViewMode::Cards => cards_view(&filtered, opacity, &settings.cards, primary, secondary),
+            ViewMode::List => list_view(&filtered, opacity, &settings.list, primary, secondary),
+        };
+
+        scrollable(items).height(Fill).into()
+    }
 }
 
 fn mode_switch<'a>(

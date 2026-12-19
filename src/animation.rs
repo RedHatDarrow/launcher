@@ -5,10 +5,10 @@ use crate::config::AnimationConfig;
 #[derive(Debug, Clone, Copy)]
 pub struct AnimationProgress {
     pub backdrop: f32,
+    /// Whether the configured delay has elapsed and the sheet may be shown.
+    pub sheet_started: bool,
     /// Eased progress used for sheet scale.
     pub sheet: f32,
-    /// The same sheet curve, clamped for the post-composition group-opacity pass.
-    pub sheet_opacity: f32,
     /// Independently eased progress used for the final vertical settling motion.
     pub sheet_position: f32,
 }
@@ -41,7 +41,9 @@ impl AnimationClock {
             .sample(progress_for(elapsed, Duration::from_millis(config.backdrop_fade_ms)))
             .clamp(0.0, 1.0);
 
-        let sheet_elapsed = elapsed.saturating_sub(Duration::from_millis(config.sheet_delay_ms));
+        let sheet_delay = Duration::from_millis(config.sheet_delay_ms);
+        let sheet_started = elapsed >= sheet_delay;
+        let sheet_elapsed = elapsed.saturating_sub(sheet_delay);
         let sheet = config.curves.sheet_scale.sample(progress_for(
             sheet_elapsed,
             Duration::from_millis(config.sheet_growth_ms),
@@ -57,8 +59,8 @@ impl AnimationClock {
 
         AnimationProgress {
             backdrop,
+            sheet_started,
             sheet,
-            sheet_opacity: sheet.clamp(0.0, 1.0),
             sheet_position,
         }
     }
@@ -90,18 +92,41 @@ mod tests {
     }
 
     #[test]
-    fn sheet_opacity_uses_the_sheet_scale_curve_continuously() {
-        let config = crate::config::AppConfig::defaults();
-        let mut clock = AnimationClock::start();
-        let halfway = clock.started_at
-            + Duration::from_millis(config.animation.sheet_delay_ms)
-            + Duration::from_millis(config.animation.sheet_growth_ms / 2);
-        clock.advance(halfway);
-        let progress = clock.progress(&config.animation);
+    fn backdrop_and_sheet_keep_independent_timing() {
+        let mut config = crate::config::AppConfig::defaults();
+        config.animation.backdrop_fade_ms = 250;
+        config.animation.sheet_delay_ms = 250;
+        config.animation.sheet_growth_ms = 500;
 
-        assert_eq!(progress.sheet_opacity, progress.sheet.clamp(0.0, 1.0));
-        assert!(progress.sheet_opacity > 0.0);
-        assert!(progress.sheet_opacity < 1.0);
+        let mut clock = AnimationClock::start();
+        let started_at = clock.started_at;
+        clock.advance(started_at + Duration::from_millis(250));
+        let at_backdrop_end = clock.progress(&config.animation);
+
+        assert_eq!(at_backdrop_end.backdrop, 1.0);
+        assert!(at_backdrop_end.sheet_started);
+        assert_eq!(at_backdrop_end.sheet, 0.0);
+
+        clock.advance(started_at + Duration::from_millis(500));
+        let during_sheet_growth = clock.progress(&config.animation);
+
+        assert_eq!(during_sheet_growth.backdrop, 1.0);
+        assert!(during_sheet_growth.sheet > 0.0);
+        assert!(during_sheet_growth.sheet < 1.0);
+    }
+
+    #[test]
+    fn sheet_remains_hidden_until_its_delay_has_elapsed() {
+        let mut config = crate::config::AppConfig::defaults();
+        config.animation.sheet_delay_ms = 250;
+        let mut clock = AnimationClock::start();
+        let started_at = clock.started_at;
+
+        clock.advance(started_at + Duration::from_millis(249));
+        assert!(!clock.progress(&config.animation).sheet_started);
+
+        clock.advance(started_at + Duration::from_millis(250));
+        assert!(clock.progress(&config.animation).sheet_started);
     }
 
     #[test]
@@ -114,7 +139,6 @@ mod tests {
 
         assert_eq!(progress.backdrop, 1.0);
         assert_eq!(progress.sheet, 1.0);
-        assert_eq!(progress.sheet_opacity, 1.0);
         assert_eq!(progress.sheet_position, 1.0);
     }
 }

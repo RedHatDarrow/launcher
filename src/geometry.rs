@@ -74,8 +74,8 @@ mod tests {
             Size::new(2560.0, 1440.0),
             AnimationProgress {
                 backdrop: 1.0,
+                sheet_started: true,
                 sheet: 1.0,
-                sheet_opacity: 1.0,
                 sheet_position: 1.0,
             },
             &config.layout,
@@ -94,8 +94,8 @@ mod tests {
             Size::new(3840.0, 2160.0),
             AnimationProgress {
                 backdrop: 0.0,
+                sheet_started: false,
                 sheet: 0.0,
-                sheet_opacity: 0.0,
                 sheet_position: 0.0,
             },
             &config.layout,
@@ -105,8 +105,8 @@ mod tests {
             Size::new(3840.0, 2160.0),
             AnimationProgress {
                 backdrop: 1.0,
+                sheet_started: true,
                 sheet: 1.0,
-                sheet_opacity: 1.0,
                 sheet_position: 1.0,
             },
             &config.layout,
@@ -130,8 +130,8 @@ mod tests {
             Size::new(5120.0, 1440.0),
             AnimationProgress {
                 backdrop: 1.0,
+                sheet_started: true,
                 sheet: 1.0,
-                sheet_opacity: 1.0,
                 sheet_position: 1.0,
             },
             &config.layout,
