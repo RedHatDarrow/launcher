@@ -1,5 +1,6 @@
 mod animation;
 mod config;
+mod easing;
 mod geometry;
 mod instance;
 mod scene;
@@ -321,7 +322,7 @@ fn sheet_layer(state: &Launcher, geometry: OverlayGeometry) -> Element<'_, Messa
 
     let animation = state.animation_progress();
     let content_opacity = if state.config.animation.content_follows_sheet_opacity {
-        animation.sheet
+        animation.sheet.clamp(0.0, 1.0)
     } else {
         1.0
     };

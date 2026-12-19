@@ -5,8 +5,10 @@ use crate::config::AnimationConfig;
 #[derive(Debug, Clone, Copy)]
 pub struct AnimationProgress {
     pub backdrop: f32,
-    /// Eased progress from 0.0 to 1.0 for the configured sheet scale range.
+    /// Eased progress used for sheet scale and opacity.
     pub sheet: f32,
+    /// Independently eased progress used for the final vertical settling motion.
+    pub sheet_position: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -31,21 +33,31 @@ impl AnimationClock {
     pub fn progress(&self, config: &AnimationConfig) -> AnimationProgress {
         let elapsed = self.now.saturating_duration_since(self.started_at);
 
-        let backdrop = ease(
-            progress_for(elapsed, Duration::from_millis(config.backdrop_fade_ms)),
-            &config.easing,
-        );
+        let backdrop = config
+            .curves
+            .backdrop_fade
+            .sample(progress_for(elapsed, Duration::from_millis(config.backdrop_fade_ms)))
+            .clamp(0.0, 1.0);
 
         let sheet_elapsed = elapsed.saturating_sub(Duration::from_millis(config.sheet_delay_ms));
-        let sheet = ease(
-            progress_for(
-                sheet_elapsed,
-                Duration::from_millis(config.sheet_growth_ms),
-            ),
-            &config.easing,
-        );
+        let sheet = config.curves.sheet_scale.sample(progress_for(
+            sheet_elapsed,
+            Duration::from_millis(config.sheet_growth_ms),
+        ));
 
-        AnimationProgress { backdrop, sheet }
+        let scale_progress = sheet.max(0.0);
+        let growth = config.sheet_initial_scale
+            + ((1.0 - config.sheet_initial_scale) * scale_progress);
+        let settle_range = (1.0 - config.sheet_settle_start_scale).max(f32::EPSILON);
+        let position_progress =
+            ((growth - config.sheet_settle_start_scale) / settle_range).clamp(0.0, 1.0);
+        let sheet_position = config.curves.sheet_position.sample(position_progress);
+
+        AnimationProgress {
+            backdrop,
+            sheet,
+            sheet_position,
+        }
     }
 
     pub fn is_running(&self, config: &AnimationConfig) -> bool {
@@ -65,17 +77,6 @@ fn progress_for(elapsed: Duration, duration: Duration) -> f32 {
     }
 }
 
-fn ease(value: f32, easing: &str) -> f32 {
-    let value = value.clamp(0.0, 1.0);
-    match easing {
-        "linear" => value,
-        "ease_out_quart" => 1.0 - (1.0 - value).powi(4),
-        "ease_in_out_cubic" if value < 0.5 => 4.0 * value.powi(3),
-        "ease_in_out_cubic" => 1.0 - (-2.0 * value + 2.0).powi(3) / 2.0,
-        _ => 1.0 - (1.0 - value).powi(3),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,10 +87,15 @@ mod tests {
     }
 
     #[test]
-    fn configured_easing_has_expected_endpoints() {
-        for easing in ["linear", "ease_out_cubic", "ease_out_quart", "ease_in_out_cubic"] {
-            assert_eq!(ease(0.0, easing), 0.0);
-            assert_eq!(ease(1.0, easing), 1.0);
-        }
+    fn animation_curves_reach_their_final_positions() {
+        let config = crate::config::AppConfig::defaults();
+        let mut clock = AnimationClock::start();
+        let finished_at = clock.started_at + Duration::from_secs(2);
+        clock.advance(finished_at);
+        let progress = clock.progress(&config.animation);
+
+        assert_eq!(progress.backdrop, 1.0);
+        assert_eq!(progress.sheet, 1.0);
+        assert_eq!(progress.sheet_position, 1.0);
     }
 }

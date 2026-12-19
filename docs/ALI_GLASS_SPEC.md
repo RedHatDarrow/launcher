@@ -1,7 +1,7 @@
 # Ali Glass — Especificação do Projeto
 
 > **Tipo de documento:** especificação funcional, visual e técnica  
-> **Versão da especificação:** 1.1  
+> **Versão da especificação:** 1.4  
 > **Data:** 19/12/2026  
 > **Estado:** baseline de requisitos consolidada; decisões explicitamente pendentes estão marcadas como **A DEFINIR**.  
 > **Idioma deste documento:** português (Brasil)
@@ -32,7 +32,7 @@ O estado real do desenvolvimento deve ser mantido em um segundo documento, separ
 Quando esse segundo documento existir, a IA DEVE ler **os dois**:
 
 1. `ALI_GLASS_SPEC.md` para saber o que o programa deve fazer;
-2. o arquivo `NN_PROJECT_STATUS.md` com o maior prefixo numérico para saber o que já foi feito e em que estado está. No momento desta versão, é `01_PROJECT_STATUS.md`.
+2. o arquivo `NN_PROJECT_STATUS.md` com o maior prefixo numérico para saber o que já foi feito e em que estado está. No momento desta versão, o snapshot mais recente é `03_PROJECT_STATUS.md`.
 
 Nunca se deve concluir que um requisito está implementado apenas porque aparece nesta especificação. A confirmação de implementação exige inspeção do código e/ou testes documentados no arquivo de estado.
 
@@ -406,7 +406,7 @@ As animações de abertura são parte central da experiência. Devem ser suaves,
 - Duração padrão do crescimento: `460 ms`.
 - Escala inicial: `85%` da largura e altura finais.
 - Escala final: `100%`.
-- Curva padrão: `ease_out_cubic`.
+- Curva padrão da escala e da posição: `[0.85, 0.09, 0.15, 0.91]`; a curva do fundo é independente.
 
 ## 6.4 Deslocamento vertical — requisito aprovado
 
@@ -433,9 +433,26 @@ A escala horizontal e vertical deve evoluir proporcionalmente, sem deformar o pa
 
 ## 6.6 Valores e curvas configuráveis
 
-A configuração deve permitir alterar:
+A configuração deve permitir definir uma curva Bézier cúbica independente para cada propriedade animada:
 
-- curva/easing;
+- `backdrop_fade`: opacidade do fundo;
+- `sheet_scale`: crescimento da folha;
+- `sheet_position`: deslocamento/assentamento vertical da folha.
+
+Cada curva é uma lista de quatro números no formato `[x1, y1, x2, y2]`, correspondentes aos dois pontos de controle da curva cúbica CSS. Os valores `x1` e `x2` DEVEM estar entre `0.0` e `1.0`; `y1` e `y2` PODEM sair do intervalo `0.0..1.0` para produzir overshoot, mas nesta versão DEVEM permanecer entre `-2.0` e `2.0` para limitar resultados extremos.
+
+O programa DEVE implementar uma função genérica de cubic Bézier e calcular `y` para o tempo normalizado `x`, invertendo o componente `x` para encontrar o parâmetro da curva. A curva deve ser calculada a partir dos valores já carregados em memória; não deve haver leitura de TOML nem desserialização no ciclo de renderização. A avaliação deve ser determinística e suficientemente precisa para animação em tempo real.
+
+Curvas padrão:
+
+- `backdrop_fade = [0.215, 0.61, 0.355, 1.0]`;
+- `sheet_scale = [0.85, 0.09, 0.15, 0.91]`;
+- `sheet_position = [0.85, 0.09, 0.15, 0.91]`.
+
+O usuário deve poder copiar os quatro valores de um editor de curvas e alterar qualquer propriedade animada sem modificar o código Rust. Editor sugerido: [Easing Wizard](https://easingwizard.com/).
+
+A configuração também deve permitir alterar:
+
 - duração do fade do fundo;
 - atraso antes da folha;
 - duração do crescimento;
@@ -443,8 +460,6 @@ A configuração deve permitir alterar:
 - escala em que começa o assentamento/centralização;
 - deslocamento vertical inicial em percentual;
 - sincronização da opacidade interna.
-
-Curvas aceitas inicialmente: `linear`, `ease_out_cubic`, `ease_out_quart` e `ease_in_out_cubic`.
 
 ## 6.7 Animação de fechamento
 
@@ -778,7 +793,7 @@ O fallback padrão deve ser uma janela fullscreen transparente, sem decoração 
 
 ### `[animation]`
 
-- `easing = "ease_out_cubic"`;
+- `[animation.curves]` com curvas independentes `backdrop_fade`, `sheet_scale` e `sheet_position`, cada uma no formato `[x1, y1, x2, y2]`;
 - `backdrop_fade_ms = 260`;
 - `sheet_delay_ms = 200`;
 - `sheet_growth_ms = 460`;
@@ -934,13 +949,15 @@ ali-glass/
 │   └── default.toml
 ├── docs/
 │   ├── ALI_GLASS_SPEC.md       # requisitos normativos e estáveis
-│   └── 01_PROJECT_STATUS.md    # primeiro snapshot de progresso; próximo: 02_...
-├── docs/
+│   ├── 01_PROJECT_STATUS.md    # primeiro snapshot histórico
+│   ├── 02_PROJECT_STATUS.md    # segundo snapshot histórico
+│   ├── 03_PROJECT_STATUS.md    # snapshot atual nesta versão
 │   └── design-decisions.md
 └── src/
     ├── main.rs                 # inicialização e escolha de backend
     ├── config.rs               # TOML, defaults, validação e XDG
     ├── animation.rs            # relógio e progressos de animação
+    ├── easing.rs               # avaliação genérica de curvas Bézier cúbicas
     ├── geometry.rs             # geometria responsiva da folha
     ├── scene.rs                # fundo, folha, bordas, sombras e superellipse
     ├── ui.rs                   # layout, widgets e modos de apresentação
@@ -956,6 +973,7 @@ Os diretórios `apps`, `library` e `search` representam a separação desejada p
 - `main.rs`: ler configuração, selecionar backend, iniciar a aplicação e tratar fallback.
 - `config.rs`: localizar, carregar, mesclar, validar e expor configuração.
 - `animation.rs`: animações baseadas em tempo e curvas configuradas.
+- `easing.rs`: função genérica de cubic Bézier, sem dependência externa.
 - `geometry.rs`: dimensões finais, escala animada, deslocamento e centralização.
 - `scene.rs`: composição GPU do backdrop e da folha.
 - `ui.rs`: estrutura visual e três modos de apresentação.
@@ -1212,6 +1230,7 @@ Ao continuar o projeto:
 | 1.1 | 19/12/2026 | Define a pasta `docs/` para os documentos de referência e a convenção de snapshots numerados `NN_PROJECT_STATUS.md`; o status inicial é `01_PROJECT_STATUS.md`. |
 | 1.2 | 19/12/2026 | Define o comportamento de instância única: primeira execução abre; execuções subsequentes enviam toggle para fechar a instância ativa. Especifica IPC por socket Unix privado em `XDG_RUNTIME_DIR` e critérios de aceitação. |
 | 1.3 | 19/12/2026 | Refinamento de segurança da instância única: adiciona lock exclusivo de kernel via `fs2`, separa o lock persistente do socket IPC e define recuperação de socket obsoleto sem corrida entre inicializações concorrentes. |
+| 1.4 | 19/12/2026 | Substitui nomes de easing fixos por curvas Bézier cúbicas independentes e configuráveis para fade do fundo, escala da folha e posição da folha; define formato `[x1, y1, x2, y2]`, suporte a overshoot limitado e ferramenta de edição sugerida. |
 
 ---
 

@@ -63,7 +63,8 @@ fn draw_sheet(
     progress: f32,
     style: &SheetConfig,
 ) {
-    if progress <= 0.0 {
+    let opacity_progress = progress.clamp(0.0, 1.0);
+    if opacity_progress <= 0.0 {
         return;
     }
 
@@ -99,7 +100,7 @@ fn draw_sheet(
                     shadow_color.r,
                     shadow_color.g,
                     shadow_color.b,
-                    style.shadow.opacity_per_layer * progress,
+                    style.shadow.opacity_per_layer * opacity_progress,
                 ),
             );
         }
@@ -120,7 +121,7 @@ fn draw_sheet(
             sheet_color.r,
             sheet_color.g,
             sheet_color.b,
-            style.opacity * progress,
+            style.opacity * opacity_progress,
         ),
     );
 
@@ -132,7 +133,7 @@ fn draw_sheet(
                 border_color.r,
                 border_color.g,
                 border_color.b,
-                style.border_opacity * progress,
+                style.border_opacity * opacity_progress,
             ))
             .with_width(style.border_width),
     );
@@ -157,7 +158,7 @@ fn draw_sheet(
                     highlight_color.r,
                     highlight_color.g,
                     highlight_color.b,
-                    highlight.opacity * progress,
+                    highlight.opacity * opacity_progress,
                 ))
                 .with_width(highlight.width),
         );

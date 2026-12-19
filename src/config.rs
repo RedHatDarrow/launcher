@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::easing::CubicBezier;
 use iced::Color;
 use serde::Deserialize;
 
@@ -94,7 +95,9 @@ pub struct LayoutConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnimationConfig {
-    pub easing: String,
+    #[serde(default, rename = "easing")]
+    pub _legacy_easing: Option<String>,
+    pub curves: AnimationCurvesConfig,
     pub backdrop_fade_ms: u64,
     pub sheet_delay_ms: u64,
     pub sheet_growth_ms: u64,
@@ -102,6 +105,14 @@ pub struct AnimationConfig {
     pub sheet_settle_start_scale: f32,
     pub sheet_initial_vertical_offset_percent: f32,
     pub content_follows_sheet_opacity: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnimationCurvesConfig {
+    pub backdrop_fade: CubicBezier,
+    pub sheet_scale: CubicBezier,
+    pub sheet_position: CubicBezier,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -415,11 +426,12 @@ impl AppConfig {
             return Err("layout padding leaves too little room for the content".to_owned());
         }
 
-        if !matches!(
-            self.animation.easing.as_str(),
-            "linear" | "ease_out_cubic" | "ease_out_quart" | "ease_in_out_cubic"
-        ) {
-            return Err("unsupported animation.easing value".to_owned());
+        for (name, curve) in [
+            ("animation.curves.backdrop_fade", self.animation.curves.backdrop_fade),
+            ("animation.curves.sheet_scale", self.animation.curves.sheet_scale),
+            ("animation.curves.sheet_position", self.animation.curves.sheet_position),
+        ] {
+            curve.validate(name)?;
         }
         if self.animation.backdrop_fade_ms > 10_000
             || self.animation.sheet_delay_ms > 10_000
@@ -713,6 +725,20 @@ mod tests {
         assert_eq!(parsed.layout.max_width, 3072.0);
         assert_eq!(parsed.layout.max_height, 1728.0);
         assert_eq!(parsed.animation.sheet_initial_vertical_offset_percent, 25.0);
+    }
+
+    #[test]
+    fn legacy_easing_key_remains_accepted() {
+        let mut merged: toml::Value = toml::from_str(DEFAULT_CONFIG).unwrap();
+        let supplied: toml::Value = toml::from_str(
+            "[animation]\neasing = \"ease_out_quart\"\n",
+        )
+        .unwrap();
+        merge_values(&mut merged, &supplied);
+        let parsed: AppConfig = merged.try_into().unwrap();
+        parsed.validate().unwrap();
+
+        assert_eq!(parsed.animation._legacy_easing.as_deref(), Some("ease_out_quart"));
     }
 
     #[test]
