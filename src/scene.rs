@@ -1,4 +1,4 @@
-use iced::{Color, Point, Rectangle, Size, Theme};
+use iced::{Color, Point, Rectangle, Theme};
 use iced::widget::canvas::{self, Frame, Path, Program, Stroke};
 
 use crate::{
