@@ -13,7 +13,7 @@ This milestone establishes the visual shell:
 - Sheet size starts at 80% of the output and is capped at **3072 × 1728 logical pixels** (80% of 4K UHD), preserving aspect ratio by default.
 - Configurable background fade, sheet delay, growth, vertical settling and easing curve.
 - Configurable superellipse-inspired shape, corner radius, border, shadow and top highlight.
-- Three sample presentations: Icons, Cards and List, all styled through TOML.
+- Four sample presentations: Icons, Cards, List and Settings, all styled through TOML. The header subtitle mirrors the active layout's label, and the top-right mode switch shows one icon per layout.
 - Escape and backdrop-click dismissal can be enabled or disabled.
 - `auto` backend mode tries layer-shell and uses the configured fullscreen-window fallback if layer-shell startup fails.
 
@@ -62,16 +62,15 @@ The full annotated template is in `config/default.toml`. The file is read at sta
 
 ## Rendering stack
 
-- **Iced 0.14**: UI framework.
-- **wgpu**: GPU renderer used by Iced on native platforms.
-- **iced_layershell 0.19.1**: Wayland layer-shell integration.
+- **Rune** (`rune` / `rune-host`): UI framework, GPU renderer and Wayland layer-shell backend in one crate. Pinned by exact git revision in `Cargo.toml` (pre-1.0, subject to churn).
+- **Wayland layer-shell**: provided by Rune's `wlr-layer-shell` backend (`OverlaySpec` + `OverlayOptions`), no separate layer-shell crate.
 - **Serde + TOML**: typed configuration parsing and validation.
 
-The build enables the Wayland and `wgpu` features, not X11. The `image` and `svg` features are enabled in preparation for real desktop icons.
+The migration from Iced 0.14 + wgpu + `iced_layershell` 0.19 to Rune was requested by the user (SPEC 3.1, §3.2). It consolidates interface, GPU rendering and layer-shell integration into a single framework and removes the need for a vendored `iced_wgpu` patch for group opacity.
 
 ## Build
 
-On CachyOS/Arch, install Rust and the GTK/Wayland development libraries required by the layer-shell dependency, then run:
+On CachyOS/Arch, install Rust and the Wayland development libraries, then run:
 
 ```bash
 cargo check
@@ -84,16 +83,23 @@ Force the configured normal-window fallback:
 cargo run --release -- --windowed
 ```
 
+Because the Rune dependency is pinned to an exact revision, a clean checkout fetches it from the git source recorded in `Cargo.lock`.
+
 ## Project layout
 
 ```text
 config/
 └── default.toml  # Embedded default config and first-run template
 src/
-├── animation.rs  # Configurable time-based entrance animation
-├── config.rs     # TOML loading, defaults, validation and XDG path
-├── geometry.rs   # Responsive sheet geometry and tests
-├── main.rs       # Configured layer-shell setup and window fallback
-├── scene.rs      # GPU canvas: backdrop, sheet, shadows and superellipse
-└── ui.rs         # Three configurable sample app presentations
+├── animation.rs   # Configurable time-based entrance animation (clock + easing progress)
+├── compositor.rs  # Logical layer model: ordered composition independent of widgets
+├── config.rs      # TOML loading, defaults, validation and XDG path
+├── easing.rs      # Cubic-bezier easing curves
+├── geometry.rs    # Responsive sheet geometry and tests
+├── instance.rs    # Single-instance lock + toggle IPC over a Unix socket
+├── main.rs        # Rune AppSpec bootstrap, layer-shell overlay and window fallback
+├── opacity.rs     # Group-opacity helpers
+├── scene.rs       # Scene composition: backdrop, sheet, shadows and superellipse
+├── types.rs       # Shared primitives (Rectangle, Color, etc.)
+└── ui.rs          # Four configurable sample presentations (Icons/Cards/List/Settings)
 ```

@@ -1,4 +1,4 @@
-use iced::Size;
+use crate::types::Size;
 
 use crate::{
     animation::AnimationProgress,
@@ -40,18 +40,15 @@ impl OverlayGeometry {
 
         // The sheet starts at the configured fraction of its final size.
         let initial_scale = animation_config.sheet_initial_scale;
-        let growth = initial_scale + ((1.0 - initial_scale) * animation.sheet);
+        let growth = initial_scale + ((1.0 - initial_scale) * animation.sheet.max(0.0));
         let width = final_size.width * growth;
         let height = final_size.height * growth;
 
         // Keep the initial vertical displacement until the sheet reaches the
         // configured settling threshold, then remove it over the final scale range.
-        let settle_start = animation_config.sheet_settle_start_scale;
-        let settle_range = (1.0 - settle_start).max(f32::EPSILON);
-        let slide_progress = ((growth - settle_start) / settle_range).clamp(0.0, 1.0);
         let vertical_offset = final_size.height
             * (animation_config.sheet_initial_vertical_offset_percent / 100.0)
-            * (1.0 - slide_progress);
+            * (1.0 - animation.sheet_position);
 
         let left = (screen_width - width) * 0.5;
         let top = screen_height * 0.5 + vertical_offset - height * 0.5;
@@ -77,7 +74,9 @@ mod tests {
             Size::new(2560.0, 1440.0),
             AnimationProgress {
                 backdrop: 1.0,
+                sheet_started: true,
                 sheet: 1.0,
+                sheet_position: 1.0,
             },
             &config.layout,
             &config.animation,
@@ -95,7 +94,9 @@ mod tests {
             Size::new(3840.0, 2160.0),
             AnimationProgress {
                 backdrop: 0.0,
+                sheet_started: false,
                 sheet: 0.0,
+                sheet_position: 0.0,
             },
             &config.layout,
             &config.animation,
@@ -104,7 +105,9 @@ mod tests {
             Size::new(3840.0, 2160.0),
             AnimationProgress {
                 backdrop: 1.0,
+                sheet_started: true,
                 sheet: 1.0,
+                sheet_position: 1.0,
             },
             &config.layout,
             &config.animation,
@@ -127,7 +130,9 @@ mod tests {
             Size::new(5120.0, 1440.0),
             AnimationProgress {
                 backdrop: 1.0,
+                sheet_started: true,
                 sheet: 1.0,
+                sheet_position: 1.0,
             },
             &config.layout,
             &config.animation,

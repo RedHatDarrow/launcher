@@ -1,29 +1,42 @@
 mod animation;
+#[allow(dead_code)]
+mod compositor;
 mod config;
+mod easing;
 mod geometry;
 mod instance;
 mod scene;
+mod types;
 mod ui;
 
 use std::error::Error;
+use std::sync::OnceLock;
 
-use iced::{
-    Alignment, Color, Element, Event, Fill, Length, Size, Subscription, Task, Theme,
-    event, keyboard, window,
-    widget::{column, container, mouse_area, opaque, space, stack},
-};
-use iced_layershell::{
-    application as layer_application,
-    reexport::{Anchor, KeyboardInteractivity, Layer},
-    settings::{LayerShellSettings, Settings as LayerSettings, StartMode},
-    to_layer_message,
+use rune::{
+    AnyWindowSpec, App, AppHandle, AppSpec, Cx, DisplayTarget, El, Key, KeyEvent, KeyPolicy,
+    OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, TextEdit, Tx, WindowOptions,
+    WindowSpec, col, el,
 };
 
 use animation::AnimationClock;
 use config::AppConfig;
 use geometry::OverlayGeometry;
-use scene::Backdrop;
-use ui::{DemoApp, ViewMode, app_content};
+use types::Size;
+use ui::{ViewMode, app_header, app_presentation};
+
+/// The host app's handle. The overlay's own `Tx::quit` does not terminate a
+/// windowless host app, so the overlay's key handler and single-instance IPC
+/// quit through the app-level handle instead. The host app carries state `()`.
+static APP_HANDLE: OnceLock<AppHandle<()>> = OnceLock::new();
+
+/// Quit the whole app (which closes the layer-shell overlay). Falls back to the
+/// per-window `Tx::quit` if the handle has not been stored yet.
+fn quit_app(tx: &mut Tx) {
+    match APP_HANDLE.get() {
+        Some(handle) => handle.quit(),
+        None => tx.quit(),
+    }
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
     let _instance_guard = match instance::acquire()? {
@@ -39,322 +52,417 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let force_window = std::env::args().any(|arg| arg == "--windowed");
     if force_window || config.backend.mode == "window" {
-        run_windowed(config)?;
+        run_windowed(config);
         return Ok(());
     }
 
-    match run_layer_shell(config.clone()) {
+    match run_overlay(config.clone()) {
         Ok(()) => Ok(()),
         Err(layer_error) if config.backend.mode == "auto" && config.window_fallback.enabled => {
             eprintln!(
                 "Ali Glass: layer-shell could not start ({layer_error}). Falling back to a normal window."
             );
-            run_windowed(config)?;
+            run_windowed(config);
             Ok(())
         }
-        Err(layer_error) => Err(Box::new(layer_error)),
+        Err(layer_error) => Err(layer_error),
     }
 }
 
-fn run_layer_shell(config: AppConfig) -> Result<(), iced_layershell::Error> {
-    let namespace = config.launcher.namespace.clone();
-    let config_for_state = config.clone();
-    let layer_settings = LayerShellSettings {
-        anchor: configured_anchors(&config),
-        layer: configured_layer(&config),
-        size: Some((
-            config.layer_shell.surface_width,
-            config.layer_shell.surface_height,
-        )),
-        exclusive_zone: config.layer_shell.exclusive_zone,
-        margin: (
-            config.layer_shell.margin_top,
-            config.layer_shell.margin_right,
-            config.layer_shell.margin_bottom,
-            config.layer_shell.margin_left,
-        ),
-        keyboard_interactivity: configured_keyboard_interactivity(&config),
-        start_mode: configured_start_mode(&config),
-        events_transparent: config.layer_shell.events_transparent,
-        ..Default::default()
-    };
-
-    layer_application(
-        move || Launcher::new(config_for_state.clone()),
-        move || namespace.clone(),
-        update,
-        view,
-    )
-    .settings(LayerSettings {
-        antialiasing: config.rendering.antialiasing,
-        layer_settings,
-        ..Default::default()
-    })
-    .subscription(subscription)
-    .style(application_style)
-    .run()
+/// Shared state for both the layer-shell overlay and the windowed fallback.
+pub struct State {
+    pub config: AppConfig,
+    pub query: TextEdit,
+    pub view_mode: ViewMode,
+    pub clock: AnimationClock,
+    /// Last laid-out surface size, captured by the root's layout handler. The
+    /// configured window size seeds it until the first layout runs.
+    pub surface: (f32, f32),
 }
 
-fn run_windowed(config: AppConfig) -> iced::Result {
-    let antialiasing = config.rendering.antialiasing;
-    let settings = &config.window_fallback;
-    let window_settings = iced::window::Settings {
-        size: Size::new(settings.initial_width as f32, settings.initial_height as f32),
-        position: if settings.position == "centered" {
-            window::Position::Centered
-        } else {
-            window::Position::Default
-        },
-        fullscreen: settings.fullscreen,
-        decorations: settings.decorations,
-        transparent: settings.transparent,
-        resizable: settings.resizable,
-        ..Default::default()
-    };
-
-    iced::application(
-        move || Launcher::new(config.clone()),
-        update,
-        view,
-    )
-    .theme(|_: &Launcher| Theme::Dark)
-    .style(application_style)
-    .subscription(subscription)
-    .antialiasing(antialiasing)
-    .window(window_settings)
-    .run()
-}
-
-fn configured_layer(config: &AppConfig) -> Layer {
-    match config.layer_shell.layer.as_str() {
-        "background" => Layer::Background,
-        "bottom" => Layer::Bottom,
-        "top" => Layer::Top,
-        _ => Layer::Overlay,
-    }
-}
-
-fn configured_anchors(config: &AppConfig) -> Anchor {
-    config
-        .layer_shell
-        .anchors
-        .iter()
-        .fold(Anchor::empty(), |mut anchors, anchor| {
-            anchors |= match anchor.as_str() {
-                "top" => Anchor::Top,
-                "bottom" => Anchor::Bottom,
-                "left" => Anchor::Left,
-                "right" => Anchor::Right,
-                _ => Anchor::empty(),
-            };
-            anchors
-        })
-}
-
-fn configured_keyboard_interactivity(config: &AppConfig) -> KeyboardInteractivity {
-    match config.layer_shell.keyboard_interactivity.as_str() {
-        "none" => KeyboardInteractivity::None,
-        "on_demand" => KeyboardInteractivity::OnDemand,
-        _ => KeyboardInteractivity::Exclusive,
-    }
-}
-
-fn configured_start_mode(config: &AppConfig) -> StartMode {
-    match config.layer_shell.output.as_str() {
-        "active" => StartMode::Active,
-        "all" => StartMode::AllScreens,
-        output => StartMode::TargetScreen(output.to_owned()),
-    }
-}
-
-#[to_layer_message]
-#[derive(Debug, Clone)]
-enum Message {
-    Frame(std::time::Instant),
-    Resized(Size),
-    QueryChanged(String),
-    SetMode(ViewMode),
-    Close,
-    EscapePressed,
-    ToggleRequested,
-}
-
-struct Launcher {
-    clock: AnimationClock,
-    screen_size: Size,
-    query: String,
-    view_mode: ViewMode,
-    demo_apps: &'static [DemoApp],
-    config: AppConfig,
-}
-
-impl Launcher {
-    fn new(config: AppConfig) -> Self {
+impl State {
+    fn new(config: AppConfig, seed_surface: (f32, f32)) -> Self {
         let view_mode = ViewMode::from_name(&config.ui.default_view);
-        let initial_size = Size::new(
+        // Focus the search field on open so typing goes straight to it (no click needed).
+        let mut query = TextEdit::new("");
+        query.focused = true;
+        Self {
+            config,
+            query,
+            view_mode,
+            clock: AnimationClock::start(),
+            surface: seed_surface,
+        }
+    }
+}
+
+fn spec(title: &'static str, size: (f32, f32)) -> AppSpec<State> {
+    AppSpec {
+        poll: Some(poll),
+        on_key: Some(on_key),
+        setup: Some(setup),
+        ..AppSpec::without_init(title, size, view)
+    }
+}
+
+/// Placeholder view for the hidden host App that only carries the layer-shell
+/// overlay; it is never rendered, so an empty element is enough.
+fn carrier_view(_state: &(), _cx: &mut Cx<()>) -> El {
+    el()
+}
+
+fn run_overlay(config: AppConfig) -> Result<(), Box<dyn Error>> {
+    let namespace: &'static str =
+        Box::leak(config.launcher.namespace.clone().into_boxed_str());
+
+    // `try_run_windows_with` (instead of `run_windows`) returns the startup error
+    // instead of exiting the process, so `main` can fall back to a normal window
+    // when layer-shell is unavailable.
+    rune::try_run_windows_with(rune::RunOptions::default(), move |_displays| {
+        let seed = (
             config.window_fallback.initial_width as f32,
             config.window_fallback.initial_height as f32,
         );
-        Self {
-            clock: AnimationClock::start(),
-            // The compositor's first configure/resize event replaces this
-            // configured fallback size with the active output's dimensions.
-            screen_size: initial_size,
-            query: String::new(),
-            view_mode,
-            demo_apps: ui::DEMO_APPS,
-            config,
-        }
-    }
+        // The launcher is the fullscreen layer-shell overlay created below. The host
+        // App exists only to carry that overlay (overlays are hosted by a window the
+        // factory returns), so it gets a trivial state and a placeholder view. It is
+        // `windowless`, so its own toplevel is never opened at launch; the only visible
+        // surface is the fullscreen layer-shell overlay below. This mirrors the Rune
+        // `overlay-lab` picker, the reference pattern for a fullscreen interactive
+        // overlay: a windowless host app, a prewarmed overlay, and explicit key grab.
+        let mut host = App::new(AppSpec::new("Ali Glass", seed, || (), carrier_view)).windowless();
+        // Store the app handle so the overlay's Escape key and single-instance
+        // toggle can quit the whole app; `Tx::quit` alone does not stop a
+        // windowless host, so the app-level handle is the reliable exit.
+        let _ = APP_HANDLE.set(host.handle());
 
-    fn animation_progress(&self) -> animation::AnimationProgress {
-        self.clock.progress(&self.config.animation)
-    }
+        let options = OverlayOptions {
+            display: DisplayTarget::Primary,
+            placement: Some(OverlayPlacement::FullScreen),
+            input: OverlayInput::All,
+            keys: configured_key_policy(&config),
+            // Prewarm creates and warms the hidden native host at startup so the
+            // layer-shell surface is ready (and sized) when the launcher is shown.
+            prewarm: true,
+            // Keep the exclusive keyboard grab for the whole session: the default
+            // stall watchdog would hand focus back to the window below after ~2 s of
+            // idle, making Escape and the search field stop working.
+            release_keys_on_stall: false,
+            // Forward the compositor's own keyboard shortcuts (e.g. Hyprland's Super+Q)
+            // to the launcher while it holds keyboard focus, so Super+Q closes the
+            // launcher instead of being swallowed by the compositor as killactive.
+            inhibit_shortcuts: true,
+            ..Default::default()
+        };
 
-    fn geometry(&self) -> OverlayGeometry {
-        OverlayGeometry::calculate(
-            self.screen_size,
-            self.animation_progress(),
-            &self.config.layout,
-            &self.config.animation,
-        )
+        // The overlay is the interactive launcher surface, so it owns the view plus the
+        // animation tick, key handling and startup hook that used to live on the AppSpec.
+        let mut overlay = OverlaySpec::new(namespace, seed, view)
+            .interactive(true)
+            .wayland_layer(configured_layer(&config))
+            .exclusive_zone(configured_exclusive_zone(&config))
+            .options(options);
+        overlay.on_key = Some(on_key);
+        overlay.poll = Some(poll);
+        overlay.setup = Some(setup);
+
+        let state = State::new(config, seed);
+        let handle = host.overlay(overlay, state);
+        handle.show();
+        // A layer-shell overlay does not take keyboard focus on its own. Grab it as soon
+        // as the launcher is shown so keystrokes land here instead of the window below.
+        handle.request_keys();
+
+        // Overlays are only hosted by a window the factory returns, so the host App must
+        // be returned as a window spec. It is windowless and transparent, so this carrier
+        // toplevel is never mapped; the fullscreen layer-shell overlay is the only surface.
+        vec![WindowSpec::from_app(namespace, host)
+            .options(WindowOptions::default().transparent(true))
+            .into()] as Vec<AnyWindowSpec>
+    })
+    .map_err(Into::into)
+}
+
+fn run_windowed(config: AppConfig) {
+    let size = (
+        config.window_fallback.initial_width as f32,
+        config.window_fallback.initial_height as f32,
+    );
+    let resizable = config.window_fallback.resizable;
+    rune::run_windows(move |_displays| {
+        let state = State::new(config, size);
+        let app = spec("Ali Glass", size).with_state(state);
+        let options = WindowOptions::default().resizable(resizable);
+        let window: AnyWindowSpec = WindowSpec::from_app("ali-glass", app).options(options).into();
+        vec![window]
+    });
+}
+
+fn configured_layer(config: &AppConfig) -> rune::WaylandLayer {
+    match config.layer_shell.layer.as_str() {
+        "background" => rune::WaylandLayer::Background,
+        "bottom" => rune::WaylandLayer::Bottom,
+        "top" => rune::WaylandLayer::Top,
+        _ => rune::WaylandLayer::Overlay,
     }
 }
 
-fn update(state: &mut Launcher, message: Message) -> Task<Message> {
-    match message {
-        Message::Frame(now) => state.clock.advance(now),
-        Message::Resized(size) => {
-            if size.width > 0.0 && size.height > 0.0 {
-                state.screen_size = size;
-            }
-        }
-        Message::QueryChanged(query) => state.query = query,
-        Message::SetMode(mode) => state.view_mode = mode,
-        Message::Close | Message::ToggleRequested => return iced::exit(),
-        Message::EscapePressed if state.config.launcher.close_on_escape => {
-            return iced::exit();
-        }
-        Message::EscapePressed => {}
-        // The macro adds protocol-action variants. This launcher does not
-        // issue runtime layer-shell changes, so incoming action messages are ignored.
-        _ => {}
-    }
-
-    Task::none()
-}
-
-fn subscription(state: &Launcher) -> Subscription<Message> {
-    let animation = if state.clock.is_running(&state.config.animation) {
-        window::frames().map(Message::Frame)
+fn configured_exclusive_zone(config: &AppConfig) -> rune::ExclusiveZone {
+    if config.layer_shell.exclusive_zone > 0 {
+        rune::ExclusiveZone::Reserve(config.layer_shell.exclusive_zone.max(0) as u32)
     } else {
-        Subscription::none()
-    };
-
-    // iced 0.14 exposes `listen_with` as a function-pointer callback. Keep
-    // configuration-dependent behavior in `update`, not in this callback.
-    let events = event::listen_with(map_event);
-    let instance = instance::subscription().map(|()| Message::ToggleRequested);
-
-    Subscription::batch([animation, events, instance])
+        rune::ExclusiveZone::None
+    }
 }
 
+fn configured_key_policy(config: &AppConfig) -> KeyPolicy {
+    match config.layer_shell.keyboard_interactivity.as_str() {
+        "none" => KeyPolicy::None,
+        "on_demand" => KeyPolicy::OnDemand,
+        _ => KeyPolicy::Exclusive,
+    }
+}
 
-fn map_event(
-    event: Event,
-    _status: event::Status,
-    _window_id: window::Id,
-) -> Option<Message> {
-    match event {
-        Event::Window(window::Event::Opened { size, .. })
-        | Event::Window(window::Event::Resized(size)) => Some(Message::Resized(size)),
-        Event::Keyboard(keyboard::Event::KeyPressed {
-            key: keyboard::Key::Named(keyboard::key::Named::Escape),
-            ..
-        }) => Some(Message::EscapePressed),
+/// Per-frame hook: consumes single-instance toggle requests and keeps the
+/// entrance animation running while it has not settled.
+fn poll(state: &mut State, _now: f64, tx: &mut Tx) -> bool {
+    if instance::toggle_requested() {
+        quit_app(tx);
+        return true;
+    }
+
+    state.clock.advance(std::time::Instant::now());
+    // Keep the event loop turning while the launcher is shown. Rune releases an
+    // exclusive layer-shell keyboard grab after ~2 s with no event-loop turn, and
+    // the single-instance toggle can arrive after the entrance animation settles,
+    // so the loop must stay alive to keep the grab and notice the toggle.
+    tx.request_poll();
+    true
+}
+
+/// True when the key is one of the launcher's close chords: Escape (when enabled),
+/// Super+D (the launcher's own open chord) or Super+Q (Hyprland's close-window chord).
+/// Shared by the capture-phase preview and the app-level handler so all three stay in sync.
+fn is_close_chord(state: &State, event: &KeyEvent) -> bool {
+    match &event.key {
+        Key::Escape => state.config.launcher.close_on_escape,
+        Key::Text(k) if event.mods.logo => {
+            k.eq_ignore_ascii_case("d") || k.eq_ignore_ascii_case("q")
+        }
+        _ => false,
+    }
+}
+
+/// The character a chord is about: the single typed character of a plain key, or the
+/// character of a primary-modifier chord. Rune reports `Ctrl+<char>` as `Key::Command('<char>')`
+/// on Linux and Windows — Control also sets `Mods::cmd` there (rune-core `keys.rs`: "off macOS
+/// `cmd` is set with it") — while a window backend can type the same key as `Key::Text`, so both
+/// variants have to be read or a Ctrl chord never matches.
+fn chord_char(event: &KeyEvent) -> Option<char> {
+    match &event.key {
+        Key::Text(text) if text.chars().count() == 1 => text.chars().next(),
+        Key::Command(c) => Some(*c),
         _ => None,
     }
 }
 
-fn view(state: &Launcher) -> Element<'_, Message> {
-    let geometry = state.geometry();
-    let animation = state.animation_progress();
-
-    let backdrop = iced::widget::canvas(Backdrop {
-        animation,
-        config: &state.config,
-    })
-    .width(Fill)
-    .height(Fill);
-
-    let click_to_close: Element<'_, Message> = if state.config.launcher.close_on_backdrop_click {
-        mouse_area(
-            container(space::Space::new().width(Fill).height(Fill))
-                .width(Fill)
-                .height(Fill),
-        )
-        .on_press(Message::Close)
-        .into()
+/// The layout a chord selects, if the key is one of the launcher's layout
+/// shortcuts: Alt+1 (Icons), Alt+2 (Cards), Alt+3 (List), Alt+4 or Ctrl+, (Settings).
+fn layout_chord(event: &KeyEvent) -> Option<ViewMode> {
+    let c = chord_char(event)?;
+    if event.mods.alt && !event.mods.ctrl && !event.mods.logo {
+        match c {
+            '1' => Some(ViewMode::Icons),
+            '2' => Some(ViewMode::Cards),
+            '3' => Some(ViewMode::List),
+            '4' => Some(ViewMode::Settings),
+            _ => None,
+        }
+    } else if (event.mods.ctrl || event.mods.cmd) && !event.mods.alt && !event.mods.logo && c == ',' {
+        Some(ViewMode::Settings)
     } else {
-        container(space::Space::new().width(Fill).height(Fill))
-            .width(Fill)
-            .height(Fill)
-            .into()
-    };
-
-    let sheet = sheet_layer(state, geometry);
-
-    stack![backdrop, click_to_close, sheet]
-        .width(Fill)
-        .height(Fill)
-        .into()
+        None
+    }
 }
 
-fn sheet_layer(state: &Launcher, geometry: OverlayGeometry) -> Element<'_, Message> {
-    let layout = &state.config.layout;
-    let padding = iced::Padding {
-        top: geometry.height * layout.padding_top,
-        right: geometry.width * layout.padding_right,
-        bottom: geometry.height * layout.padding_bottom,
-        left: geometry.width * layout.padding_left,
-    };
+/// Handles one key chord for both the capture-phase preview and the bubble-phase
+/// handler, so close and layout shortcuts stay in sync everywhere. Returns true
+/// when the chord was consumed (the launcher closed or switched layout).
+fn handle_chord(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if is_close_chord(state, event) {
+        quit_app(tx);
+        return true;
+    }
+    if let Some(mode) = layout_chord(event) {
+        state.view_mode = mode;
+        return true;
+    }
+    false
+}
 
-    let animation = state.animation_progress();
-    let content_opacity = if state.config.animation.content_follows_sheet_opacity {
-        animation.sheet
-    } else {
-        1.0
-    };
-    let content = app_content(
-        state.view_mode,
-        &state.query,
-        state.demo_apps,
-        content_opacity,
-        &state.config.ui,
-        &state.config.colors,
+fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    handle_chord(state, event, tx)
+}
+
+/// Registers the event-loop waker so the single-instance IPC thread can wake an
+/// idle launcher as soon as a toggle arrives.
+fn setup(_state: &mut State, waker: rune::Waker) {
+    instance::register_waker(waker);
+}
+
+fn view(state: &State, _cx: &mut Cx<State>) -> El {
+    let progress = state.clock.progress(&state.config.animation);
+    let geometry = OverlayGeometry::calculate(
+        Size::new(state.surface.0, state.surface.1),
+        progress,
+        &state.config.layout,
+        &state.config.animation,
     );
 
-    let sheet_contents = container(content)
-        .width(Length::Fixed(geometry.width))
-        .height(Length::Fixed(geometry.height))
-        .padding(padding)
-        .style(container::transparent);
+    let mut root = el()
+        .w_full()
+        .h_full()
+        .fill(scene::backdrop_color(&state.config, &progress))
+        // Backdrop click closes the launcher, exactly like Escape (SPEC 4.2,
+        // 4.12 item 5 and 11.5 `close_on_backdrop_click`, default true). The root
+        // is the fullscreen backdrop, so a click anywhere outside the sheet hits
+        // this handler; clicks inside the sheet stop at the sheet's own absorber
+        // (see `sheet`) and never bubble up here.
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            if s.config.launcher.close_on_backdrop_click {
+                quit_app(tx);
+            }
+        })
+        // Capture-phase key preview: runs from the root down to the focused element BEFORE
+        // the focused search field's own text-editing handling, so Escape closes the launcher
+        // on the first press even while the search field is focused (instead of first blurring
+        // the field). Super+D / Super+Q and the layout chords (Alt+1..4, Ctrl+,) are caught
+        // here too, while the overlay holds the grab.
+        .on_key_preview(|s: &mut State, event: &KeyEvent, tx: &mut Tx| handle_chord(s, event, tx))
+        .on_layout_tx(|s: &mut State, rect: [f32; 4], _tx: &mut Tx| {
+            if rect[2] > 0.0 && rect[3] > 0.0 {
+                s.surface = (rect[2], rect[3]);
+            }
+        });
 
-    let positioned_sheet = column![
-        space::Space::new().height(Length::Fixed(geometry.top)),
-        opaque(sheet_contents),
-        space::Space::new().height(Fill),
-    ]
-    .width(Fill)
-    .height(Fill)
-    .align_x(Alignment::Center);
+    // Keep the sheet absent during its configured delay; once it starts, its
+    // scale/position track independently from the already-fading backdrop.
+    if progress.sheet_started {
+        root = root.child(sheet(state, geometry));
+    }
 
-    positioned_sheet.into()
+    root
 }
 
-fn application_style(_state: &Launcher, _theme: &Theme) -> iced::theme::Style {
-    iced::theme::Style {
-        background_color: Color::TRANSPARENT,
-        text_color: Color::from_rgb(0.94, 0.95, 0.98),
+fn sheet(state: &State, geometry: OverlayGeometry) -> El {
+    let layout = &state.config.layout;
+    let sheet_config = &state.config.sheet;
+
+    // ContentLayer fills the whole sheet (BorderBox is Rune's default, so the padding below is
+    // subtracted from these full extents). With the configured 10% padding per side this yields
+    // the SPEC's ~80% content area; HeaderLayer keeps its natural height and PresentationLayer
+    // takes the remaining space via grow, so the internal layers occupy the sheet's content area
+    // instead of hugging their content.
+    let content = col()
+        .w_full()
+        .h_full()
+        .pt(geometry.height * layout.padding_top)
+        .pb(geometry.height * layout.padding_bottom)
+        .pl(geometry.width * layout.padding_left)
+        .pr(geometry.width * layout.padding_right)
+        .gap(state.config.ui.section_spacing)
+        .child(app_header(state, 1.0))
+        .child(app_presentation(state, 1.0).grow(1.0));
+
+    let mut sheet_el = el()
+        .absolute(geometry.left, geometry.top)
+        .size(geometry.width, geometry.height)
+        .radius(scene::sheet_corner_radius(&geometry, sheet_config))
+        .fill(scene::sheet_fill(sheet_config))
+        .border(sheet_config.border_width, scene::sheet_border(sheet_config))
+        // Absorber: a click on the sheet's own surface (regions without an
+        // interactive descendant) stops here instead of bubbling to the root's
+        // backdrop-close handler (SPEC 4.12, item 4: the sheet receives events
+        // on its surface outside interactive descendants). Interactive children
+        // keep their own handlers, which hit-test before this absorber.
+        .on_press(|_s: &mut State| {});
+
+    if sheet_config.shadow.enabled {
+        // sheet_shadow_extents returns the (side, top, bottom) pixel extents the
+        // layered shadow needs; Rune paints a single CSS-style drop shadow, so the
+        // vertical extent drives the offset and the side extent the blur radius.
+        let (side, _top, bottom) = scene::sheet_shadow_extents(sheet_config);
+        let shadow_alpha = sheet_config.shadow.opacity_per_layer
+            * state.config.background.opacity.max(0.0);
+        sheet_el = sheet_el.shadow(
+            bottom.max(2.0),
+            side.max(1.0) * 2.0,
+            config::color(&sheet_config.shadow.color).alpha(shadow_alpha),
+        );
+    }
+
+    sheet_el.child(content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::Mods;
+
+    /// Rune's Linux/Windows modifier set for a Ctrl chord: Control sets both `ctrl` and `cmd`.
+    const LINUX_CTRL: Mods = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+    /// Rune's modifier set for an Alt chord (`Mods::cmd` stays false: Alt is not primary).
+    const ALT: Mods = Mods { shift: false, cmd: false, alt: true, ctrl: false, logo: false };
+
+    fn event(key: Key, mods: Mods) -> KeyEvent {
+        KeyEvent { key, mods }
+    }
+
+    #[test]
+    fn alt_digit_chords_select_their_layout() {
+        for (digit, mode) in [('1', ViewMode::Icons), ('2', ViewMode::Cards), ('3', ViewMode::List), ('4', ViewMode::Settings)] {
+            assert_eq!(
+                layout_chord(&event(Key::Text(digit.to_string()), ALT)),
+                Some(mode),
+                "Alt+{digit} should select {mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ctrl_comma_selects_settings_on_both_key_variants() {
+        // The layer-shell Wayland path reports Ctrl+, as Key::Command (Ctrl sets Mods::cmd).
+        assert_eq!(layout_chord(&event(Key::Command(','), LINUX_CTRL)), Some(ViewMode::Settings));
+        // A window backend typing it as text must still work.
+        assert_eq!(layout_chord(&event(Key::Text(",".to_owned()), LINUX_CTRL)), Some(ViewMode::Settings));
+    }
+
+    #[test]
+    fn unmodified_keys_are_not_chords() {
+        assert_eq!(layout_chord(&event(Key::Text("1".to_owned()), Mods::default())), None);
+        assert_eq!(layout_chord(&event(Key::Command(','), Mods::default())), None);
+        assert_eq!(layout_chord(&event(Key::Text(",".to_owned()), Mods::default())), None);
+    }
+
+    #[test]
+    fn other_modifiers_do_not_trigger_the_layout_chords() {
+        // Super+1..4 belongs to the compositor, and Shift/Ctrl+digit are not bound.
+        let super_mods = Mods { shift: false, cmd: false, alt: false, ctrl: false, logo: true };
+        assert_eq!(layout_chord(&event(Key::Text("1".to_owned()), super_mods)), None);
+        let ctrl_only = Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false };
+        assert_eq!(layout_chord(&event(Key::Text("1".to_owned()), ctrl_only)), None);
+        assert_eq!(layout_chord(&event(Key::Command('1'), ctrl_only)), None);
+        // A held Shift does not block the layout switch (Alt+Shift+1 still selects Icons).
+        let alt_shift = Mods { shift: true, cmd: false, alt: true, ctrl: false, logo: false };
+        assert_eq!(layout_chord(&event(Key::Text("1".to_owned()), alt_shift)), Some(ViewMode::Icons));
+        // Super+comma is not the Settings chord.
+        assert_eq!(layout_chord(&event(Key::Text(",".to_owned()), super_mods)), None);
+        assert_eq!(layout_chord(&event(Key::Command(','), super_mods)), None);
+    }
+
+    #[test]
+    fn multi_character_text_is_not_a_chord_character() {
+        assert_eq!(layout_chord(&event(Key::Text("ab".to_owned()), ALT)), None);
+        assert_eq!(chord_char(&event(Key::Text(String::new()), ALT)), None);
     }
 }

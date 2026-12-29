@@ -7,7 +7,10 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
+    },
     thread,
     time::Duration,
 };
@@ -19,6 +22,7 @@ const SOCKET_NAME: &str = "ali-glass.sock";
 const TOGGLE_COMMAND: &[u8] = b"TOGGLE\n";
 
 static INSTANCE_LISTENER: OnceLock<UnixListener> = OnceLock::new();
+static TOGGLE_REQUESTED: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 
 pub enum AcquireResult {
     Primary(InstanceGuard),
@@ -33,6 +37,10 @@ pub struct InstanceGuard {
 }
 
 impl InstanceGuard {
+    /// Publishes the listener and starts the background thread that turns a
+    /// second launch's `TOGGLE` command into a flag the app polls. Rune has no
+    /// Iced-style subscription, so the flag (plus an optional [`Waker`] stored
+    /// by the app) is how the event loop learns about the request.
     pub fn install(&self) -> io::Result<()> {
         let listener = self.listener.try_clone()?;
         INSTANCE_LISTENER.set(listener).map_err(|_| {
@@ -40,7 +48,54 @@ impl InstanceGuard {
                 io::ErrorKind::AlreadyExists,
                 "Ali Glass single-instance listener is already installed",
             )
-        })
+        })?;
+
+        let flag = Arc::new(AtomicBool::new(false));
+        TOGGLE_REQUESTED
+            .set(Arc::clone(&flag))
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "Ali Glass toggle flag is already installed",
+                )
+            })?;
+
+        thread::Builder::new()
+            .name("ali-glass-ipc".to_owned())
+            .spawn(move || {
+                let Some(listener) = INSTANCE_LISTENER.get() else {
+                    return;
+                };
+                let Ok(listener) = listener.try_clone() else {
+                    return;
+                };
+
+                loop {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                            let mut command = [0; TOGGLE_COMMAND.len()];
+
+                            if stream.read_exact(&mut command).is_ok()
+                                && command.as_slice() == TOGGLE_COMMAND
+                            {
+                                eprintln!("[dbg] IPC received TOGGLE, waking");
+                                flag.store(true, Ordering::SeqCst);
+                                if let Some(waker) = wake_handle() {
+                                    (waker)();
+                                }
+                            }
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(error) => {
+                            eprintln!("Ali Glass: single-instance listener stopped: {error}");
+                            break;
+                        }
+                    }
+                }
+            })?;
+
+        Ok(())
     }
 }
 
@@ -124,10 +179,7 @@ fn create_primary(
     }
 
     let listener = UnixListener::bind(&socket_path)?;
-    if let Err(error) = fs::set_permissions(
-        &socket_path,
-        fs::Permissions::from_mode(0o600),
-    ) {
+    if let Err(error) = fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600)) {
         let _ = fs::remove_file(&socket_path);
         return Err(error);
     }
@@ -201,44 +253,23 @@ fn validate_existing_path(path: &Path, runtime_uid: u32, socket: bool) -> io::Re
     }
 }
 
-pub fn subscription() -> iced::Subscription<()> {
-    iced::Subscription::run(request_stream)
+/// Consumes the pending single-instance toggle request, if any.
+pub fn toggle_requested() -> bool {
+    TOGGLE_REQUESTED
+        .get()
+        .map(|flag| flag.swap(false, Ordering::SeqCst))
+        .unwrap_or(false)
 }
 
-fn request_stream() -> impl iced::futures::Stream<Item = ()> {
-    iced::stream::channel(8, async |mut output| {
-        let Some(listener) = INSTANCE_LISTENER
-            .get()
-            .and_then(|listener| listener.try_clone().ok())
-        else {
-            return;
-        };
+/// The app registers its [`Waker`] here so the IPC thread can wake an idle
+/// event loop as soon as a toggle arrives.
+static WAKE_HANDLE: OnceLock<rune::Waker> = OnceLock::new();
 
-        let spawn_result = thread::Builder::new()
-            .name("ali-glass-ipc".to_owned())
-            .spawn(move || loop {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-                        let mut command = [0; TOGGLE_COMMAND.len()];
+fn wake_handle() -> Option<&'static rune::Waker> {
+    WAKE_HANDLE.get()
+}
 
-                        if stream.read_exact(&mut command).is_ok()
-                            && command.as_slice() == TOGGLE_COMMAND
-                            && output.try_send(()).is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(error) => {
-                        eprintln!("Ali Glass: single-instance listener stopped: {error}");
-                        break;
-                    }
-                }
-            });
-
-        if let Err(error) = spawn_result {
-            eprintln!("Ali Glass: could not start single-instance listener: {error}");
-        }
-    })
+pub fn register_waker(waker: rune::Waker) {
+    let _ = WAKE_HANDLE.set(waker);
+    eprintln!("[dbg] waker handle stored");
 }
