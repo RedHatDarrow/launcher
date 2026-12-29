@@ -1,4 +1,4 @@
-use iced::Size;
+use crate::types::Size;
 
 use crate::{
     animation::AnimationProgress,

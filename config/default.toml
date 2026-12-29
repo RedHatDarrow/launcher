@@ -119,9 +119,11 @@ text_primary = "#25292F"
 text_secondary = "#5B6470"
 
 [ui]
-default_view = "icons" # "icons", "cards" ou "list"
+default_view = "icons" # "icons", "cards", "list" ou "settings"
 heading = "Applications"
-subtitle = "Your library, in one place"
+# Legado: o subtítulo da folha agora espelha o rótulo do layout ativo
+# (ui.mode_switch.label_*); a chave permanece aceita por compatibilidade.
+subtitle = "Your library, in one place" # DEPRECATED/ignored: the rendered subtitle mirrors the active layout's label from [ui.mode_switch]
 search_placeholder = "Search applications"
 empty_state_text = "No applications found"
 empty_state_font_size = 16.0
@@ -145,14 +147,21 @@ selection_color = "#0A84FF"
 selection_opacity = 0.24
 
 [ui.mode_switch]
+# Rótulos de cada layout. O switch superior direito exibe ícones (glyphs);
+# os rótulos alimentam o subtítulo da folha, que nomeia o layout ativo.
 label_icons = "Icons"
 label_cards = "Cards"
 label_list = "List"
+label_settings = "Settings"
 gap = 6.0
 font_size = 13.0
+icon_font_size = 36.0
 padding_vertical = 9.0
 padding_horizontal = 14.0
 corner_radius = 12.0
+# Pílula de seleção do modo ativo (azul). A seleção combina esta cor de
+# fundo com a INVERSÃO da cor do ícone (glifo na cor da folha em vez da cor
+# primária do texto).
 active_background_color = "#0A84FF"
 active_background_opacity = 0.84
 inactive_background_color = "#687382"
@@ -211,6 +220,27 @@ text_spacing = 3.0
 icon_text_spacing = 14.0
 disclosure_glyph = "›"
 disclosure_glyph_size = 22.0
+surface_color = "#FFFFFF"
+surface_opacity = 0.48
+border_color = "#FFFFFF"
+border_opacity = 0.78
+border_width = 1.0
+surface_corner_radius = 16.0
+
+[ui.settings]
+# Layout Settings: linhas ícone + título + descrição + chip de valor.
+# Espelha as métricas do layout List para manter as duas apresentações coerentes.
+row_spacing = 8.0
+padding_vertical = 10.0
+padding_horizontal = 14.0
+icon_size = 38.0
+icon_corner_radius = 11.0
+glyph_size = 15.0
+title_font_size = 15.0
+description_font_size = 12.0
+value_font_size = 13.0
+text_spacing = 3.0
+icon_text_spacing = 14.0
 surface_color = "#FFFFFF"
 surface_opacity = 0.48
 border_color = "#FFFFFF"

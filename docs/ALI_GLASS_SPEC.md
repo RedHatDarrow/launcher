@@ -1,9 +1,9 @@
 # Ali Glass — Especificação do Projeto
 
 > **Tipo de documento:** especificação funcional, visual e técnica  
-> **Versão da especificação:** 3.0  
-> **Data:** 19/12/2026  
-> **Estado:** baseline normativa 3.0; arquitetura de composição por camadas aprovada. Detalhes de implementação e decisões de produto ainda pendentes estão marcados como **A DEFINIR**.  
+> **Versão da especificação:** 3.4  
+> **Data:** 29/12/2026  
+> **Estado:** baseline normativa 3.4; o `ViewModeSwitch` destaca o modo ativo pela pílula azul de seleção (`active_background_color`) combinada com a inversão da cor do ícone (glifo na cor da folha em vez da cor primária do texto), a pedido do usuário. A arquitetura de composição por camadas da seção 4 permanece aprovada. Detalhes de implementação e decisões de produto ainda pendentes estão marcados como **A DEFINIR**.  
 > **Idioma deste documento:** português (Brasil)
 
 ---
@@ -66,7 +66,7 @@ O usuário deve poder:
 
 - visualizar os aplicativos em uma grade de ícones;
 - pesquisar aplicativos de forma rápida;
-- alternar entre três apresentações: ícones, cartões e lista;
+- alternar entre as apresentações: ícones, cartões, lista e configurações;
 - criar e organizar pastas/grupos de aplicativos;
 - abrir uma pasta e visualizar os aplicativos que ela contém;
 - reorganizar os aplicativos e grupos;
@@ -251,25 +251,21 @@ A decisão de isolar uma camada/grupo deve ser motivada pela semântica visual o
 
 ## 3.2 Interface e renderer
 
-### Iced
+### Rune
 
-- Biblioteca de interface: **Iced 0.14.x**.
-- Iced será responsável por widgets, estado da interface, eventos e composição da UI.
-- O renderer `wgpu` deve ser habilitado.
-- O projeto inicial usa o executor `thread-pool`, pois o Iced exige habilitar um executor quando `default-features = false`.
-- As features Wayland, Canvas e suporte a imagens/SVG devem ser habilitadas conforme a necessidade real do projeto.
-
-### wgpu
-
-- **wgpu** é a camada de renderização GPU usada pelo Iced.
-- Deve ser priorizado o backend GPU nativo disponível no sistema. Em CachyOS com GPU AMD/Mesa, Vulkan/RADV é o caminho preferencial quando disponível e funcional.
-- Não fixar um backend de GPU sem necessidade. A seleção deve aproveitar a detecção e compatibilidade do wgpu.
+- Biblioteca de interface e renderização: **Rune** (crates `rune` / `rune-host`), framework nativo de UI acelerado por GPU.
+- Rune é responsável por widgets (`El`), estado da interface (`AppSpec` + `Cx`), eventos e composição da UI.
+- O renderer é acelerado por GPU; o backend é selecionado automaticamente pelo Rune. Em CachyOS com GPU AMD/Mesa, Vulkan/RADV é o caminho preferencial quando disponível e funcional.
 - A aplicação deve lidar com falhas de inicialização do adaptador de forma clara; não deve fingir que houve aceleração GPU quando estiver usando fallback de software.
+- A integração Wayland layer-shell é fornecida pelo backend `wlr-layer-shell` do próprio Rune (`OverlaySpec` + `OverlayOptions`), sem crate externa de layer-shell.
+- A API do Rune é pré-1.0 e sofre churn; a dependência é fixada por revisão exata (`rev`) no `Cargo.toml` e o upgrade exige revalidação.
 
-### iced_layershell
+### Decisão de migração (Iced → Rune)
 
-- Integração Wayland layer-shell: **`iced_layershell` 0.19.x**, com 0.19.1 como versão de referência inicial.
-- Deve ser usado para apresentar o lançador como superfície layer-shell no Hyprland.
+- A especificação 3.0 definia Iced 0.14 + wgpu + `iced_layershell` 0.19. A pedido do usuário, a pilha de UI foi convertida para Rune.
+- Justificativa: consolidar interface, renderização GPU e layer-shell Wayland em um único framework, eliminando a crate externa `iced_layershell` e a necessidade de um patch vendor em `iced_wgpu` para opacidade de grupo.
+- A arquitetura de camadas da seção 4 permanece válida; passa a ser expressa com `El` (raiz = backdrop, folha = `El` filho posicionado) em vez de widgets Iced.
+- Referências remanescente a "Iced/wgpu" no corpo desta SPEC devem ser lidas como "Rune" até a revisão textual completa.
 
 ## 3.3 Configuração e serialização
 
@@ -305,7 +301,7 @@ O Ali Glass é uma cena visual composta por camadas independentes, ordenadas e p
 
 1. **BackdropLayer:** fundo fullscreen, atrás de todas as demais camadas.
 2. **SheetSurfaceLayer / SheetAssemblyGroup:** superfície visual da folha e grupo que organiza sua entrada.
-3. **ContentLayer:** cabeçalho e apresentação selecionada da biblioteca (ícones, cartões ou lista).
+3. **ContentLayer:** cabeçalho e apresentação selecionada (biblioteca em ícones, cartões ou lista; ou configurações).
 4. **FolderOverlayGroup:** pasta/grupo aberto sobre a folha, formando um subgrupo visual.
 
 A arquitetura também deve reservar um ponto de composição para overlays futuros, como menus de contexto, previews de arrastar e soltar, tooltips, diálogos e notificações.
@@ -395,24 +391,28 @@ ContentLayer
 └── PresentationLayer
     ├── IconGrid
     ├── CardGrid
-    └── ListView
+    ├── ListView
+    └── SettingsPanel
 ```
 
 ### HeaderLayer e título
 
-O título NÃO deve ser implementado dentro do renderer exclusivo de ícones, cartões ou lista. Deve pertencer a `HeaderLayer`, que é comum aos três modos.
+O título NÃO deve ser implementado dentro do renderer exclusivo de ícones, cartões, lista ou configurações. Deve pertencer a `HeaderLayer`, que é comum aos quatro modos.
+
+O subtítulo do cabeçalho (`Subtitle / AuxiliaryText`) deve corresponder ao rótulo do layout de apresentação ativo. Os rótulos vêm do mesmo conjunto configurável do `ViewModeSwitch` (`[ui.mode_switch]`), de modo que título e subtítulo descrevam sempre o modo atual (Ícones, Cartões, Lista ou Configurações).
 
 Título, subtítulo, campo de pesquisa e seletor de modo podem ter propriedades e trilhas de animação locais. Isso permite alterar a apresentação ativa sem reconstruir ou duplicar o cabeçalho. A presença e o posicionamento exatos de cada controle continuam sujeitos aos requisitos da seção 7, mas sua separação arquitetural está aprovada.
 
 ### PresentationLayer
 
-`PresentationLayer` representa o modo de organização atualmente selecionado. Exatamente um dos renderers abaixo deve estar ativo por vez:
+`PresentationLayer` representa o modo de apresentação atualmente selecionado. Exatamente um dos renderers abaixo deve estar ativo por vez:
 
 - `IconGrid` — modo Ícones (`icons`);
 - `CardGrid` — modo Cartões (`cards`);
-- `ListView` — modo Lista (`list`).
+- `ListView` — modo Lista (`list`);
+- `SettingsPanel` — modo Configurações (`settings`).
 
-A troca de modo NÃO deve modificar a biblioteca, IDs, ordem, associação a pastas nem os dados subjacentes. O renderer ativo pode possuir layout, dimensões, espaçamentos e animação local próprios. Os três modos devem consumir o mesmo modelo de conteúdo e não manter cópias divergentes da biblioteca.
+A troca de modo NÃO deve modificar a biblioteca, IDs, ordem, associação a pastas nem os dados subjacentes. O renderer ativo pode possuir layout, dimensões, espaçamentos e animação local próprios. Os três modos de biblioteca (Ícones, Cartões e Lista) devem consumir o mesmo modelo de conteúdo e não manter cópias divergentes da biblioteca. O modo Configurações não consome a biblioteca: apresenta entradas de configuração e não filtra pelos termos de pesquisa.
 
 O conteúdo deve permanecer recortado à área útil da folha, salvo elementos cuja expansão para fora da folha seja explicitamente definida como overlay. Um renderer não deve desenhar por cima de `FolderOverlayGroup` ou dos overlays globais.
 
@@ -713,7 +713,7 @@ O mecanismo da versão 2.1 que multiplicava os pixels do framebuffer de destino 
 
 A versão 3.0 não aprova timings, curvas ou sequências específicas para esses elementos. Enquanto não houver decisão de UX, eles apenas participam da animação de entrada herdada de `SheetAssemblyGroup`, sem uma animação local adicional obrigatória.
 
-A troca entre Ícones, Cartões e Lista pode futuramente ter transição própria, mas a animação da troca de modo não deve reiniciar o backdrop nem a animação de entrada da folha.
+A troca entre Ícones, Cartões, Lista e Configurações pode futuramente ter transição própria, mas a animação da troca de modo não deve reiniciar o backdrop nem a animação de entrada da folha.
 
 ## 6.7 FolderOverlayGroup e overlays futuros
 
@@ -765,10 +765,10 @@ O comportamento exato de fechamento animado ainda está **A DEFINIR**. A abertur
 A folha deve reservar espaço interno para:
 
 1. `HeaderLayer`: título, texto auxiliar/subtítulo, pesquisa e seletor de modo, conforme a configuração da interface;
-2. `PresentationLayer`: área rolável que apresenta a biblioteca no modo Ícones, Cartões ou Lista;
+2. `PresentationLayer`: área rolável que apresenta a biblioteca no modo Ícones, Cartões ou Lista e as configurações no modo Configurações;
 3. estados auxiliares, incluindo estado vazio e feedback de operação.
 
-O cabeçalho é comum aos três modos e não pode ser duplicado dentro dos renderers de apresentação. O título pertence ao cabeçalho, não ao renderer de ícones, cartões ou lista. O cabeçalho e a apresentação são componentes/camadas lógicas distintas e podem receber animações locais próprias.
+O cabeçalho é comum aos quatro modos e não pode ser duplicado dentro dos renderers de apresentação. O título pertence ao cabeçalho, não ao renderer de ícones, cartões, lista ou configurações. O cabeçalho e a apresentação são componentes/camadas lógicas distintas e podem receber animações locais próprias.
 
 A troca entre modos deve substituir somente o renderer ativo de `PresentationLayer`. Não deve recriar ou alterar o cabeçalho, a organização da biblioteca ou os dados subjacentes.
 
@@ -776,17 +776,20 @@ A pasta aberta é desenhada em `FolderOverlayGroup`, acima do conjunto folha/con
 
 A ordem e o espaçamento internos devem ser configuráveis quando fizer sentido. O conteúdo normal deve respeitar a área útil e o padding virtual da folha; overlays explicitamente destinados a ultrapassar seus limites devem ser compostos em seus próprios grupos.
 
-## 7.2 Três modos obrigatórios
+## 7.2 Modos obrigatórios
 
-O usuário deve poder alternar entre três formas de visualizar a biblioteca:
+O usuário deve poder alternar entre as seguintes formas de apresentação:
 
 - **Ícones (`icons`):** grade de ícones, mais próxima do Launchpad.
 - **Cartões (`cards`):** cartões com ícone, nome e metadados resumidos.
 - **Lista (`list`):** linhas compactas com ícone e detalhes.
+- **Configurações (`settings`):** entradas de configuração (ícone, título, descrição e valor), independentes da biblioteca pesquisável.
 
 O modo padrão inicial é `icons`.
 
 A troca de modo não deve alterar a organização subjacente nem os dados da biblioteca.
+
+O `ViewModeSwitch` exibe um ícone por layout (glifo da fonte de interface ou SVG/texture atlas futuro), em vez do nome do layout; os rótulos textuais configuráveis do seletor passam a alimentar o subtítulo do cabeçalho, que deve corresponder ao rótulo do layout ativo. O modo ativo é destacado pela **pílula azul de seleção** (`active_background_color`, opacidade `active_background_opacity`) combinada com a **inversão da cor do ícone**: o glifo do seletor ativo é pintado na cor da folha em vez da cor primária do texto. Os demais estados do seletor continuam definidos em `[ui.mode_switch]`.
 
 ## 7.3 Valores padrão do modo Ícones
 
@@ -889,7 +892,8 @@ A paleta padrão aprovada pelo usuário usa backdrop preto praticamente transpar
 | Pesquisa | `#FFFFFF` | `0.52` |
 | Borda da pesquisa | `#FFFFFF` | `0.82` |
 | Seleção da pesquisa | `#0A84FF` | `0.24` |
-| Modo ativo | `#0A84FF` | `0.84` |
+| Modo ativo (pílula azul) | `#0A84FF` | `0.84` |
+| Glifo do modo ativo | `#e4e7eC` (folha) | `1.0` |
 | Modo inativo | `#687382` | `0.12` |
 | Modo hover | `#FFFFFF` | `0.56` |
 | Borda de controles | `#FFFFFF` | `0.72` |
@@ -898,7 +902,7 @@ A paleta padrão aprovada pelo usuário usa backdrop preto praticamente transpar
 | Superfícies de lista | `#FFFFFF` | `0.48` |
 | Bordas de cartões/lista | `#FFFFFF` | `0.78` |
 
-A folha com opacidade `0.95` permite pouca influência visual do wallpaper através de sua superfície base. O backdrop não deve aplicar uma película perceptível sobre a saída. Os elementos internos usam brancos em alpha moderado para criar separação visual sem introduzir cores concorrentes. O azul `#0A84FF` é reservado a seleção e estado ativo. O blur e a vibrancy do desktop continuam sendo responsabilidades opcionais do compositor Hyprland, não do TOML.
+A folha com opacidade `0.95` permite pouca influência visual do wallpaper através de sua superfície base. O backdrop não deve aplicar uma película perceptível sobre a saída. Os elementos internos usam brancos em alpha moderado para criar separação visual sem introduzir cores concorrentes. O azul `#0A84FF` sinaliza seleção: a seleção da pesquisa e a pílula do modo ativo do seletor; o estado ativo do seletor de modo combina essa pílula azul com a inversão da cor do ícone (glifo na cor da folha em vez da cor primária do texto). O blur e a vibrancy do desktop continuam sendo responsabilidades opcionais do compositor Hyprland, não do TOML.
 
 ### 7.9 Integração opcional com blur e vibrancy do Hyprland
 
@@ -1205,7 +1209,7 @@ O fallback padrão deve ser uma janela fullscreen transparente, sem decoração 
 
 - `default_view = "icons"`;
 - título/cabeçalho;
-- subtítulo;
+- subtítulo: **obsoleto/ignorado**. O subtítulo renderizado é derivado do rótulo do layout ativo (`[ui.mode_switch]`), não de uma chave `[ui].subtitle` fixa. A chave permanece no schema apenas para que arquivos de configuração existentes continuem a desserializar sem aviso.
 - placeholder da pesquisa;
 - texto de estado vazio;
 - tamanhos tipográficos;
@@ -1222,12 +1226,14 @@ O fallback padrão deve ser uma janela fullscreen transparente, sem decoração 
 
 ### `[ui.mode_switch]`
 
-- rótulos para Ícones, Cartões e Lista;
+- rótulos para Ícones, Cartões, Lista e Configurações (usados pelo subtítulo do cabeçalho; o seletor exibe ícones, não os rótulos);
+- tamanho de fonte dos glifos do seletor (default dobrado para `36.0` a pedido do usuário);
 - gap;
 - tipografia;
 - padding;
 - raio;
-- cores/opacidades ativo, inativo e hover;
+- cor/opacidade da pílula azul do modo ativo (`active_background_color`/`active_background_opacity`), combinada com a inversão da cor do ícone (glifo na cor da folha em vez da cor primária do texto);
+- cores/opacidades inativo e hover;
 - borda.
 
 ### `[ui.icons]`
@@ -1265,6 +1271,18 @@ O fallback padrão deve ser uma janela fullscreen transparente, sem decoração 
 - fontes;
 - distâncias entre textos;
 - glifo de expansão e tamanho;
+- cor/opacidade da superfície;
+- borda;
+- raio da superfície.
+
+### `[ui.settings]`
+
+- espaçamento entre linhas;
+- padding vertical/horizontal;
+- tamanho/raio do ícone;
+- tamanho do glifo;
+- fontes de título, descrição e valor;
+- distâncias entre textos e entre ícone e texto;
 - cor/opacidade da superfície;
 - borda;
 - raio da superfície.
@@ -1343,7 +1361,7 @@ Essa árvore é uma organização de referência, não uma exigência de criar e
 - `layers/`: implementação de `BackdropLayer`, `SheetSurfaceLayer`, `ContentLayer`, `FolderOverlayGroup` e tipos futuros de overlay.
 - `compositor.rs`: z-order, regras de herança, hit-testing visual quando apropriado, seleção/reutilização de alvos intermediários e composição GPU.
 - `opacity.rs`: utilitários ou primitives de opacidade necessários à composição isolada; não deve multiplicar o framebuffer de destino sob a folha.
-- `ui.rs`: widgets de interface, cabeçalho, controles e renderers Ícones/Cartões/Lista conectados às camadas correspondentes.
+- `ui.rs`: widgets de interface, cabeçalho, controles e renderers Ícones/Cartões/Lista/Configurações conectados às camadas correspondentes.
 - `apps/`: descobrir e representar aplicativos, resolver ícones e iniciar processos via APIs apropriadas.
 - `library/`: grupos/pastas, ordenação e persistência das escolhas do usuário.
 - `search/`: pesquisa incremental e índice de metadados.
@@ -1491,7 +1509,8 @@ A versão completa só deve ser considerada alinhada a esta especificação quan
 - [ ] Árvore de camadas e grupos possui ordem explícita e determinística.
 - [ ] BackdropLayer é fullscreen e não consulta nem exclui bounds da folha.
 - [ ] SheetSurfaceLayer e ContentLayer são unidades lógicas distintas dentro de SheetAssemblyGroup.
-- [ ] HeaderLayer, incluindo título, é separado dos renderers Ícones/Cartões/Lista.
+- [ ] HeaderLayer, incluindo título e subtítulo do layout ativo, é separado dos renderers Ícones/Cartões/Lista/Configurações.
+- [ ] O subtítulo do cabeçalho corresponde ao rótulo do layout de apresentação ativo.
 - [ ] Exatamente um renderer de PresentationLayer está ativo por vez.
 - [ ] A troca de modo não altera biblioteca, cabeçalho ou organização subjacente.
 - [ ] FolderOverlayGroup é composto acima da folha/conteúdo, com propriedades e animações próprias.
@@ -1582,7 +1601,7 @@ No CachyOS/Hyprland:
 
 # 17. Escopo e decisões pendentes
 
-A arquitetura geral de composição por camadas está **APROVADA** nesta versão 3.0. Não são mais decisões pendentes: backdrop fullscreen independente; separação lógica entre superfície e conteúdo; cabeçalho/título separado dos renderers; três apresentações como modos alternativos de uma mesma camada de conteúdo; pasta aberta como overlay acima da folha; suporte a animações locais e de grupo; ponto de extensão para overlays futuros; e isolamento GPU somente quando exigido por efeitos de grupo.
+A arquitetura geral de composição por camadas está **APROVADA** nesta versão 3.0. Não são mais decisões pendentes: backdrop fullscreen independente; separação lógica entre superfície e conteúdo; cabeçalho/título separado dos renderers; apresentações como modos alternativos de uma mesma camada de conteúdo; pasta aberta como overlay acima da folha; suporte a animações locais e de grupo; ponto de extensão para overlays futuros; e isolamento GPU somente quando exigido por efeitos de grupo.
 
 Os seguintes temas ainda precisam de decisões específicas antes de serem tratados como requisitos rígidos:
 
@@ -1596,7 +1615,7 @@ Os seguintes temas ainda precisam de decisões específicas antes de serem trata
 8. **Ordenação:** manual, alfabética, por categoria, frequência/recência ou combinação.
 9. **Favoritos e recentes:** necessidade e posição na interface.
 10. **Persistência do modo de visualização:** se a última escolha do usuário deve substituir o default do TOML.
-11. **Animações de conteúdo:** timings e curvas de título, pesquisa, seletor e troca entre Ícones/Cartões/Lista.
+11. **Animações de conteúdo:** timings e curvas de título, pesquisa, seletor e troca entre Ícones/Cartões/Lista/Configurações.
 12. **Fechamento animado da folha:** curva, duração, reversão e possibilidade de desativar.
 13. **Parâmetros TOML por camada:** formato exato da futura estrutura de configuração para trilhas de animação e propriedades locais.
 14. **Efeitos adicionais:** blur próprio de cada camada/grupo, máscaras e filtros além da integração existente com Hyprland.
@@ -1627,7 +1646,7 @@ Ao continuar o projeto:
 11. Atualizar esta especificação somente quando requisitos ou decisões forem alterados/aprovados.
 12. Preservar a configuração TOML como interface principal de personalização; evitar espalhar constantes visuais pelo código.
 13. Não introduzir dependências grandes sem justificar seu papel, custo, maturidade e impacto na compilação.
-14. Não trocar Iced/wgpu/layer-shell sem apresentar uma justificativa técnica e discutir a mudança com o usuário.
+14. Não trocar a pilha de UI/renderização (atualmente **Rune**) sem apresentar uma justificativa técnica e discutir a mudança com o usuário. A migração Iced + wgpu + `iced_layershell` → Rune foi solicitada e aprovada pelo usuário (SPEC 3.1, ver seção 3.2).
 15. Preservar a distinção entre camada lógica, grupo de composição, widget/primitiva e alvo GPU.
 16. Nunca excluir a região da folha do backdrop para contornar efeitos de opacidade; a solução deve respeitar a composição isolada prevista na seção 4.10.
 17. Não aplicar opacidade pós-composição de grupo multiplicando o framebuffer de destino que já contém o backdrop.
@@ -1655,12 +1674,16 @@ Ao continuar o projeto:
 | 2.0 | 19/12/2026 | Define opacidade única pós-composição para toda a folha (superfície, conteúdo, bordas, brilho e sombras), controlada continuamente pela mesma curva Bézier da escala. Especifica um desenho GPU de multiplicação do destino, bounds incluindo sombras e separação do backdrop para evitar que ele receba a opacidade da folha. A chave `content_follows_sheet_opacity` passa a ser legada e ignorada. |
 | 2.1 | 19/12/2026 | Formaliza a separação dos elementos de cena `Backdrop` (fundo fora dos bounds da folha) e `SheetSurface` (superfície e sombras dentro do grupo), com widgets desenhados acima e o desenho GPU de multiplicação como último elemento visual. |
 | 3.0 | 19/12/2026 | Substitui a composição 2.1 por uma arquitetura hierárquica e extensível de camadas: backdrop fullscreen independente; SheetSurfaceLayer e ContentLayer dentro de SheetAssemblyGroup; HeaderLayer separado dos renderers Ícones/Cartões/Lista; FolderOverlayGroup sobre a folha; e raiz para overlays futuros. Separa camada lógica de grupo e alvo GPU, define animações locais e de grupo, estabelece opacidade pós-composição com isolamento offscreen reutilizável quando necessário e proíbe excluir os bounds da folha do backdrop ou multiplicar o framebuffer de destino que contém o fundo. Atualiza critérios de aceitação, testes e arquitetura de software de referência. |
+| 3.1 | 28/12/2026 | Converte a pilha de UI de Iced 0.14 + wgpu + `iced_layershell` 0.19 para a biblioteca **Rune** (interface, renderer GPU e layer-shell Wayland `wlr-layer-shell` em um único framework), a pedido do usuário. Atualiza a seção 3.2, a restrição 14 e o resumo normativo; remove a dependência de um patch vendor em `iced_wgpu` para opacidade de grupo. A arquitetura de camadas da seção 4 é preservada e passa a ser expressa com `El`. |
+| 3.2 | 29/12/2026 | Adiciona o modo Configurações (`settings`) como quarto renderer de `PresentationLayer` (`SettingsPanel`), com painel próprio não acoplado à pesquisa; o subtítulo do `HeaderLayer` passa a corresponder ao rótulo do layout ativo (lido dos rótulos do seletor); o `ViewModeSwitch` exibe ícones por layout em vez de rótulos textuais. Atualiza as seções 4.5, 6.6, 7.1, 7.2, 11.5, os critérios de aceitação e o resumo normativo. |
+| 3.3 | 29/12/2026 | O `ViewModeSwitch` destaca o modo ativo pela inversão do ícone (glifo na cor da folha sobre pílula na cor primária do texto), sem cor de destaque azul; `active_background_color` passa a ser legada e ignorada. O tamanho dos glifos do seletor (`icon_font_size`) é dobrado de `18` para `36`. Atualiza as seções 7.2, 7.8 e 11.5 e o resumo normativo. |
+| 3.4 | 29/12/2026 | Correção a pedido do usuário: a pílula de seleção do `ViewModeSwitch` volta a usar o azul `active_background_color`; o que muda no modo ativo é a cor do ícone, que é invertido (glifo na cor da folha em vez da cor primária do texto). `active_background_color` deixa de ser legada. Atualiza o cabeçalho, as seções 7.2, 7.8 e 11.5 e o resumo normativo. |
 
 ---
 
 ## Resumo normativo
 
-O Ali Glass deve ser um lançador/biblioteca visual de aplicativos Linux, escrito em Rust, baseado em Iced + wgpu e integrado preferencialmente ao Hyprland via layer-shell. Sua cena deve usar uma arquitetura hierárquica, extensível e ordenada de camadas: `BackdropLayer` fullscreen e independente; `SheetSurfaceLayer` e `ContentLayer` como camadas distintas dentro de `SheetAssemblyGroup`; `HeaderLayer` comum e separado dos três renderers alternativos de `PresentationLayer` (Ícones, Cartões e Lista); `FolderOverlayGroup` composto acima da folha; e uma raiz extensível para menus, previews, tooltips, diálogos, notificações e outros overlays futuros.
+O Ali Glass deve ser um lançador/biblioteca visual de aplicativos Linux, escrito em Rust, baseado na biblioteca **Rune** (interface + renderer GPU + layer-shell Wayland) e integrado preferencialmente ao Hyprland via layer-shell. Sua cena deve usar uma arquitetura hierárquica, extensível e ordenada de camadas: `BackdropLayer` fullscreen e independente; `SheetSurfaceLayer` e `ContentLayer` como camadas distintas dentro de `SheetAssemblyGroup`; `HeaderLayer` comum e separado dos renderers alternativos de `PresentationLayer` (Ícones, Cartões, Lista e Configurações); `FolderOverlayGroup` composto acima da folha; e uma raiz extensível para menus, previews, tooltips, diálogos, notificações e outros overlays futuros.
 
 Cada camada deve possuir propriedades visuais e trilhas de animação próprias quando aplicáveis. O sistema deve suportar animações locais e de grupo, com herança explícita e determinística. Animação não é uma camada. Camada lógica não implica textura GPU exclusiva: alvos intermediários devem ser usados quando efeitos de grupo, especialmente opacidade pós-composição, exigirem isolamento correto.
 
@@ -1668,4 +1691,4 @@ O backdrop deve cobrir toda a saída, inclusive a área ocupada futuramente pela
 
 A geometria da folha permanece centralizada, com ocupação padrão de 80% da saída, limite de 3072 × 1728 logical px, padding interno padrão de 10%, cantos superellipse e animação de entrada definida nesta especificação. O backdrop usa preto `#000000` a 1% e fade padrão de 750 ms; a entrada da folha começa após 250 ms e cresce durante 500 ms, começando em 85%, assentando a partir de 95% e usando deslocamento inicial de 25% da altura final. A opacidade padrão do grupo da folha acompanha a mesma curva de `sheet_scale`.
 
-O produto deve oferecer visualizações em ícones, cartões e lista, pesquisa e, na versão funcional completa, descoberta de aplicativos `.desktop`, ícones reais, execução segura, pastas/grupos criados e organizados pelo usuário e persistência da biblioteca. O executável deve ter comportamento de instância única toggle: primeira execução abre e a segunda solicita o fechamento da instância ativa por IPC local. Os principais parâmetros devem ser lidos de `~/.config/ali-glass/config.toml` (respeitando XDG), carregados uma vez para estruturas Rust em memória e nunca consultados no ciclo de renderização.
+O produto deve oferecer visualizações em ícones, cartões e lista, um modo de configurações, pesquisa e, na versão funcional completa, descoberta de aplicativos `.desktop`, ícones reais, execução segura, pastas/grupos criados e organizados pelo usuário e persistência da biblioteca. O executável deve ter comportamento de instância única toggle: primeira execução abre e a segunda solicita o fechamento da instância ativa por IPC local. Os principais parâmetros devem ser lidos de `~/.config/ali-glass/config.toml` (respeitando XDG), carregados uma vez para estruturas Rust em memória e nunca consultados no ciclo de renderização.

@@ -2,23 +2,15 @@
 name = "ali-glass"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.99"
 description = "GPU-accelerated, macOS-inspired application launcher for Hyprland"
 license = "MIT"
 
 [dependencies]
 fs2 = "0.4.3"
-# Iced uses wgpu as its native GPU renderer. Keep the build Wayland-first.
-iced = { version = "0.14.0", default-features = false, features = [
-    "wgpu",
-    "wayland",
-    "canvas",
-    "image",
-    "svg",
-    "crisp",
-    "thread-pool",
-] }
-iced_layershell = "0.19.1"
+# Rune: native GPU UI framework. Wayland layer-shell overlays come from its
+# wlr-layer-shell backend; pin the exact revision (pre-1.0 API churn).
+rune = { git = "https://github.com/anomalyco/rune", rev = "7c2ba3e37e1f2ca8745ecb6fbc8a66444eed0d07" }
 serde = { version = "1.0", features = ["derive"] }
 toml = "0.8"
 

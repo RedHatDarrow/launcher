@@ -5,7 +5,7 @@
 //! post-composition opacity is marked as such here; the GPU isolation itself is
 //! implemented by the compositor backend, not by this metadata.
 
-use iced::Rectangle;
+use crate::types::Rectangle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LayerId {

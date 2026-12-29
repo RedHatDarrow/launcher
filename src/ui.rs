@@ -1,20 +1,15 @@
-use iced::{
-    Alignment, Background, Border, Color, Element, Fill, Length, Shadow, border,
-    widget::{button, column, container, row, scrollable, space, text, text_input},
-};
+use std::sync::OnceLock;
 
-use crate::{
-    Message,
-    config::{
-        self, CardsUiConfig, IconsUiConfig, ListUiConfig, ModeSwitchConfig, TextColors, UiConfig,
-    },
-};
+use rune::{Color, El, ScrollSpec, TextStyle, col, el, row, text, text_input};
+
+use crate::{State, config::self};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
     Icons,
     Cards,
     List,
+    Settings,
 }
 
 impl ViewMode {
@@ -22,15 +17,20 @@ impl ViewMode {
         match value {
             "cards" => Self::Cards,
             "list" => Self::List,
+            "settings" => Self::Settings,
             _ => Self::Icons,
         }
     }
 
-    fn label<'a>(self, settings: &'a ModeSwitchConfig) -> &'a str {
+    /// Glyph shown on this layout's mode-switch button (top-right corner). Icons
+    /// replace the text labels so the switch stays compact. Plain Unicode covered
+    /// by standard system fonts (no icon-font dependency).
+    pub fn glyph(self) -> &'static str {
         match self {
-            Self::Icons => &settings.label_icons,
-            Self::Cards => &settings.label_cards,
-            Self::List => &settings.label_list,
+            Self::Icons => "\u{25A6}", // ▦ grid of squares
+            Self::Cards => "\u{25AD}", // ▭ wide card
+            Self::List => "\u{2630}", // ☰ stacked lines
+            Self::Settings => "\u{2699}", // ⚙ gear
         }
     }
 }
@@ -46,183 +46,298 @@ pub struct DemoApp {
 
 impl DemoApp {
     fn color(self) -> Color {
-        Color::from_rgb(self.rgb[0], self.rgb[1], self.rgb[2])
+        Color::srgb_u8(
+            (self.rgb[0] * 255.0) as u8,
+            (self.rgb[1] * 255.0) as u8,
+            (self.rgb[2] * 255.0) as u8,
+        )
     }
 }
 
 /// Visual placeholders only. Real .desktop discovery, icons and launching are
-/// deliberately a separate next phase.
-pub const DEMO_APPS: &[DemoApp] = &[
-    DemoApp {
-        name: "Browser",
-        category: "Internet",
-        glyph: "B",
-        rgb: [0.18, 0.48, 0.86],
-        description: "Web and browsing",
-    },
-    DemoApp {
-        name: "Files",
-        category: "System",
-        glyph: "F",
-        rgb: [0.82, 0.62, 0.22],
-        description: "Manage your files",
-    },
-    DemoApp {
-        name: "Terminal",
-        category: "Development",
-        glyph: ">_",
-        rgb: [0.24, 0.30, 0.38],
-        description: "Command line",
-    },
-    DemoApp {
-        name: "Editor",
-        category: "Development",
-        glyph: "E",
-        rgb: [0.18, 0.55, 0.72],
-        description: "Code and text",
-    },
-    DemoApp {
-        name: "Music",
-        category: "Media",
-        glyph: "M",
-        rgb: [0.76, 0.28, 0.48],
-        description: "Music library",
-    },
-    DemoApp {
-        name: "Photos",
-        category: "Graphics",
-        glyph: "P",
-        rgb: [0.45, 0.38, 0.82],
-        description: "Image collection",
-    },
-    DemoApp {
-        name: "Calendar",
-        category: "Productivity",
-        glyph: "31",
-        rgb: [0.78, 0.31, 0.27],
-        description: "Events and schedule",
-    },
-    DemoApp {
-        name: "Settings",
-        category: "System",
-        glyph: "S",
-        rgb: [0.38, 0.43, 0.50],
-        description: "System preferences",
-    },
-    DemoApp {
-        name: "Notes",
-        category: "Productivity",
-        glyph: "N",
-        rgb: [0.73, 0.63, 0.28],
-        description: "Quick notes",
-    },
-    DemoApp {
-        name: "Messages",
-        category: "Communication",
-        glyph: "M",
-        rgb: [0.22, 0.62, 0.42],
-        description: "Chats and messages",
-    },
-    DemoApp {
-        name: "Video",
-        category: "Media",
-        glyph: "▶",
-        rgb: [0.30, 0.46, 0.72],
-        description: "Video library",
-    },
-    DemoApp {
-        name: "Archive",
-        category: "Utilities",
-        glyph: "A",
-        rgb: [0.42, 0.46, 0.50],
-        description: "Compressed files",
-    },
+/// deliberately a separate next phase. One hundred entries so the icon grid fills
+/// the PresentationLayer's established share of the sheet and scrolls inside it.
+type DemoDef = (&'static str, &'static str, &'static str, &'static str);
+
+/// (name, category, glyph, description); the tile color cycles over `PALETTE`.
+const DEMO_DEFS: &[DemoDef] = &[
+    ("Browser", "Internet", "B", "Web and browsing"),
+    ("Files", "System", "F", "Manage your files"),
+    ("Terminal", "Development", ">_", "Command line"),
+    ("Editor", "Development", "E", "Code and text"),
+    ("Music", "Media", "M", "Music library"),
+    ("Photos", "Graphics", "P", "Image collection"),
+    ("Calendar", "Productivity", "31", "Events and schedule"),
+    ("Settings", "System", "S", "System preferences"),
+    ("Notes", "Productivity", "N", "Quick notes"),
+    ("Messages", "Communication", "M", "Chats and messages"),
+    ("Video", "Media", "▶", "Video library"),
+    ("Archive", "Utilities", "A", "Compressed files"),
+    ("Mail", "Communication", "@", "Read and send mail"),
+    ("Contacts", "Productivity", "C", "People and groups"),
+    ("Maps", "Internet", "◎", "Directions and places"),
+    ("Calculator", "Utilities", "=", "Quick arithmetic"),
+    ("Clock", "Utilities", "◷", "Alarms and timers"),
+    ("Weather", "Internet", "☂", "Forecast and radar"),
+    ("Books", "Media", "❡", "Reading shelf"),
+    ("Podcasts", "Media", "♫", "Episodes and shows"),
+    ("Camera", "Graphics", "◉", "Photos and capture"),
+    ("Console", "Development", "$", "Logs and shells"),
+    ("Debugger", "Development", "⚙", "Breakpoints and steps"),
+    ("Database", "Development", "⛁", "Queries and tables"),
+    ("Git Client", "Development", "⑂", "Branches and commits"),
+    ("Containers", "Development", "▣", "Images and volumes"),
+    ("API Tools", "Development", "⇄", "Requests and mocks"),
+    ("Designer", "Graphics", "✎", "Vectors and layout"),
+    ("Render", "Graphics", "△", "Scenes and passes"),
+    ("Scanner", "Utilities", "⇪", "Documents to disk"),
+    ("Backup", "System", "⟲", "Snapshots and restore"),
+    ("Monitor", "System", "▥", "Processes and load"),
+    ("Disk Usage", "System", "▦", "Space per folder"),
+    ("Network", "System", "≋", "Interfaces and routes"),
+    ("Firewall", "System", "▤", "Rules and logs"),
+    ("Passwords", "System", "⚿", "Vault and keys"),
+    ("Tasks", "Productivity", "✓", "Lists and reminders"),
+    ("Docs", "Productivity", "¶", "Notes and pages"),
+    ("Slides", "Productivity", "▭", "Decks and handouts"),
+    ("Sheets", "Productivity", "▤", "Tables and charts"),
+    ("Forum", "Communication", "❏", "Threads and posts"),
+    ("Calls", "Communication", "✆", "Dial and confer"),
+    ("Radio", "Media", "◍", "Stations and streams"),
+    ("Studio", "Media", "♬", "Recording and mix"),
+    ("Gallery", "Graphics", "❒", "Albums and slides"),
+    ( "Print", "Utilities", "⎙", "Queues and profiles"),
+    ("Fonts", "Graphics", "Aa", "Families and glyphs"),
+    ("Theme", "System", "◐", "Colors and wallpapers"),
+    ("Gestures", "System", "☝", "Touch and mouse"),
+    ("Launcher", "System", "⌘", "This very app"),
+    ("Inbox Triage", "Communication", "IT", "Zero mailbox runs"),
+    ("Chat Rooms", "Communication", "CR", "Spaces and threads"),
+    ("Voice Memo", "Productivity", "VM", "Spoken reminders"),
+    ("PDF Reader", "Utilities", "PDF", "Documents and forms"),
+    ("Ebook Shelf", "Media", "EB", "Paged reading"),
+    ("Comics", "Media", "CM", "Panels and volumes"),
+    ("Audiobooks", "Media", "AB", "Narrated lists"),
+    ("Streams", "Media", "ST", "Live channels"),
+    ("Captions", "Media", "CC", "Subtitles and timing"),
+    ("Transcode", "Media", "TC", "Formats and codecs"),
+    ("Benchmarks", "Development", "BM", "Runs and scores"),
+    ("Profiler", "Development", "PF", "Flames and samples"),
+    ("Crash Logs", "Development", "CG", "Symbols and stacks"),
+    ("Package Manager", "System", "PK", "Install and remove"),
+    ("Updates", "System", "UP", "Channels and patches"),
+    ("Drivers", "System", "DR", "Hardware bindings"),
+    ("Kernel Modules", "System", "KM", "Load and probe"),
+    ("Services", "System", "SV", "Units and targets"),
+    ("Logs", "System", "LG", "Journal and filters"),
+    ("Audit", "System", "AU", "Trails and rules"),
+    ("Permissions", "System", "PM", "Owners and modes"),
+    ("Users", "System", "US", "Groups and shells"),
+    ("Sessions", "System", "SS", "Devices and seats"),
+    ("Power", "System", "PW", "Profiles and limits"),
+    ("Display", "System", "DP", "Outputs and scaling"),
+    ("Input Devices", "System", "ID", "Keys and pointers"),
+    ("Sounds", "System", "SN", "Mixers and routes"),
+    ("Notifications", "System", "NT", "Rules and silence"),
+    ("Wallpapers", "Graphics", "WP", "Sets and rotation"),
+    ("Icons", "Graphics", "IC", "Sets and themes"),
+    ("Palettes", "Graphics", "PL", "Colors and ramps"),
+    ("Sprites", "Graphics", "SP", "Sheets and atlases"),
+    ("Vectors", "Graphics", "VC", "Paths and anchors"),
+    ("Raster Edit", "Graphics", "RS", "Layers and masks"),
+    ("3D Viewer", "Graphics", "3D", "Meshes and materials"),
+    ("Print Queue", "Utilities", "PQ", "Spools and profiles"),
+    ("Scan Batch", "Utilities", "SC", "Multi-page capture"),
+    ("Sync", "Utilities", "SY", "Peers and folders"),
+    ("Torrents", "Internet", "TR", "Seeds and peers"),
+    ("News", "Internet", "NW", "Feeds and digests"),
+    ("Reader Mode", "Internet", "RM", "Articles cleaned"),
+    ("Translator", "Internet", "TL", "Phrases and pages"),
+    ("Speed Test", "Internet", "MS", "Latency and throughput"),
+    ("VPN", "Internet", "VP", "Tunnels and profiles"),
+    ("Proxy", "Internet", "PX", "Rules and chains"),
+    ("Certificates", "System", "CT", "Chains and expiry"),
+    ("Keys", "System", "KY", "Pairs and agents"),
+    ("Backups Verify", "Utilities", "BV", "Check and restore"),
+    ("Disk Erase", "Utilities", "DE", "Shred and wipe"),
+    ("Partition", "System", "PT", "Tables and mounts"),
+    ("Firmware", "System", "FW", "Flashes and checks"),
 ];
 
-pub fn app_header<'a>(
-    mode: ViewMode,
-    query: &'a str,
-    opacity: f32,
-    settings: &'a UiConfig,
-    text_colors: &TextColors,
-) -> Element<'a, Message> {
-    let primary = config::color(&text_colors.text_primary);
-    let secondary = config::color(&text_colors.text_secondary);
+/// Tile colors cycled across the demo entries so the grid stays colorful and stable.
+const PALETTE: [[f32; 3]; 8] = [
+    [0.18, 0.48, 0.86],
+    [0.82, 0.62, 0.22],
+    [0.24, 0.30, 0.38],
+    [0.18, 0.55, 0.72],
+    [0.76, 0.28, 0.48],
+    [0.45, 0.38, 0.82],
+    [0.22, 0.62, 0.42],
+    [0.42, 0.46, 0.50],
+];
 
-    let heading = row![
-        column![
-            text(settings.heading.as_str())
-                .size(settings.heading_title_size)
-                .color(fade(primary, opacity)),
-            text(settings.subtitle.as_str())
-                .size(settings.heading_subtitle_size)
-                .color(fade(secondary, opacity)),
-        ]
-        .spacing(settings.heading_text_spacing),
-        space::horizontal(),
-        mode_switch(mode, opacity, &settings.mode_switch, primary),
-    ]
-    .align_y(Alignment::Center)
-    .spacing(settings.heading_content_spacing);
+static DEMO_APPS: OnceLock<Vec<DemoApp>> = OnceLock::new();
 
-    let search_settings = &settings.search;
-    let search_background = config::color(&search_settings.background_color);
-    let search_border = config::color(&search_settings.border_color);
-    let selection = config::color(&search_settings.selection_color);
-    let search = text_input(settings.search_placeholder.as_str(), query)
-        .on_input(Message::QueryChanged)
-        .padding([
-            search_settings.padding_vertical,
-            search_settings.padding_horizontal,
-        ])
-        .size(search_settings.font_size)
-        .width(Fill)
-        .style(move |_theme, _status| iced::widget::text_input::Style {
-            background: Background::Color(Color::from_rgba(
-                search_background.r,
-                search_background.g,
-                search_background.b,
-                search_settings.background_opacity * opacity,
-            )),
-            border: Border {
-                radius: border::Radius::from(search_settings.corner_radius),
-                width: search_settings.border_width,
-                color: Color::from_rgba(
-                    search_border.r,
-                    search_border.g,
-                    search_border.b,
-                    search_settings.border_opacity * opacity,
-                ),
-            },
-            icon: fade(secondary, opacity),
-            placeholder: fade(secondary, opacity),
-            value: fade(primary, opacity),
-            selection: Color::from_rgba(
-                selection.r,
-                selection.g,
-                selection.b,
-                search_settings.selection_opacity * opacity,
-            ),
-        });
-
-    column![heading, search]
-        .spacing(settings.section_spacing)
-        .width(Fill)
-        .into()
+/// The demo library: one hundred entries built once from `DEMO_DEFS`.
+pub fn demo_apps() -> &'static [DemoApp] {
+    DEMO_APPS.get_or_init(|| {
+        DEMO_DEFS
+            .iter()
+            .enumerate()
+            .map(|(index, (name, category, glyph, description))| DemoApp {
+                name,
+                category,
+                glyph,
+                rgb: PALETTE[index % PALETTE.len()],
+                description,
+            })
+            .collect()
+    })
 }
 
-pub fn app_presentation<'a>(
-    mode: ViewMode,
-    query: &str,
-    apps: &'static [DemoApp],
-    opacity: f32,
-    settings: &'a UiConfig,
-    text_colors: &TextColors,
-) -> Element<'a, Message> {
+fn font(size: f32) -> TextStyle {
+    TextStyle::new(size, 400.0)
+}
+
+fn fade(color: Color, opacity: f32) -> Color {
+    color.alpha(color.a * opacity.clamp(0.0, 1.0))
+}
+
+fn txt(content: &str, size: f32, color: Color) -> El {
+    text(content).font(font(size)).color(color)
+}
+
+pub fn app_header(state: &State, opacity: f32) -> El {
+    let settings = &state.config.ui;
+    let text_colors = &state.config.colors;
     let primary = config::color(&text_colors.text_primary);
     let secondary = config::color(&text_colors.text_secondary);
-    let normalized_query = query.trim().to_lowercase();
-    let filtered: Vec<DemoApp> = apps
+
+    let title = txt(settings.heading.as_str(), settings.heading_title_size, fade(primary, opacity));
+    // The subtitle mirrors the active layout's configured label (Icons / Cards /
+    // List / Settings), so the heading always names the presentation on screen.
+    let switch = &settings.mode_switch;
+    let subtitle_label = match state.view_mode {
+        ViewMode::Icons => switch.label_icons.as_str(),
+        ViewMode::Cards => switch.label_cards.as_str(),
+        ViewMode::List => switch.label_list.as_str(),
+        ViewMode::Settings => switch.label_settings.as_str(),
+    };
+    let subtitle = txt(subtitle_label, settings.heading_subtitle_size, fade(secondary, opacity));
+    let heading_text = col().gap(settings.heading_text_spacing).children([title, subtitle]);
+
+    let heading = row()
+        .gap(settings.heading_content_spacing)
+        .items_center()
+        .children([heading_text, el().grow(1.0), mode_switch(state, opacity)]);
+
+    let search = search_field(state, opacity);
+
+    col().gap(settings.section_spacing).children([heading, search])
+}
+
+fn search_field(state: &State, opacity: f32) -> El {
+    let search_settings = &state.config.ui.search;
+    let secondary = config::color(&state.config.colors.text_secondary);
+    let primary = config::color(&state.config.colors.text_primary);
+
+    text_input(&state.query, font(search_settings.font_size))
+        // Single-line search field: typed text never wraps into extra rows inside
+        // the bar and can never paint beyond the bar's bounds; the caret scrolls
+        // horizontally inside the field instead.
+        .single_line()
+        .on_edit(|s: &mut State| &mut s.query)
+        .placeholder(
+            state.config.ui.search_placeholder.as_str(),
+            fade(secondary, opacity),
+        )
+        .padding(search_settings.padding_horizontal)
+        .radius(search_settings.corner_radius)
+        .fill(fade(
+            config::color(&search_settings.background_color),
+            search_settings.background_opacity,
+        ))
+        .border(
+            search_settings.border_width,
+            fade(config::color(&search_settings.border_color), search_settings.border_opacity),
+        )
+        .color(fade(primary, opacity))
+}
+
+fn mode_switch(state: &State, opacity: f32) -> El {
+    let settings = &state.config.ui.mode_switch;
+    let primary = config::color(&state.config.colors.text_primary);
+    // The sheet surface sits behind the switch; it is the inverted half of the
+    // selected icon.
+    let sheet = config::color(&state.config.sheet.color);
+
+    // Icon-only buttons: each layout is represented by a glyph instead of its
+    // text label. The selected layout keeps the blue selection pill
+    // (`active_background_color`); what changes on selection is the ICON color,
+    // which is inverted — the glyph is painted in the sheet color instead of the
+    // primary text color.
+    let make_button = |mode: ViewMode| -> El {
+        let selected = state.view_mode == mode;
+        let (fill, alpha, glyph_color) = if selected {
+            (
+                config::color(&settings.active_background_color),
+                settings.active_background_opacity,
+                sheet,
+            )
+        } else {
+            (
+                config::color(&settings.inactive_background_color),
+                settings.inactive_background_opacity,
+                primary,
+            )
+        };
+
+        el()
+            .padding(settings.padding_vertical)
+            .radius(settings.corner_radius)
+            .fill(fill.alpha(alpha * opacity))
+            .border(
+                settings.border_width,
+                config::color(&settings.border_color).alpha(settings.border_opacity * opacity),
+            )
+            .on_press(move |s: &mut State| {
+                s.view_mode = mode;
+            })
+            .child(txt(
+                mode.glyph(),
+                settings.icon_font_size,
+                fade(glyph_color, opacity),
+            ))
+    };
+
+    row().gap(settings.gap).children([
+        make_button(ViewMode::Icons),
+        make_button(ViewMode::Cards),
+        make_button(ViewMode::List),
+        make_button(ViewMode::Settings),
+    ])
+}
+
+pub fn app_presentation(state: &State, opacity: f32) -> El {
+    let settings = &state.config.ui;
+    let text_colors = &state.config.colors;
+    let primary = config::color(&text_colors.text_primary);
+    let secondary = config::color(&text_colors.text_secondary);
+
+    // The Settings layout is not an application list: it never filters against the
+    // search query and never shows the empty state.
+    if state.view_mode == ViewMode::Settings {
+        return settings_view(
+            opacity,
+            &settings.settings,
+            &state.config.ui.mode_switch,
+            text_colors,
+        )
+        .scroll(ScrollSpec::default());
+    }
+
+    let normalized_query = state.query.text.trim().to_lowercase();
+    let filtered: Vec<DemoApp> = demo_apps()
         .iter()
         .filter(|app| {
             normalized_query.is_empty()
@@ -233,371 +348,329 @@ pub fn app_presentation<'a>(
         .collect();
 
     if filtered.is_empty() {
-        container(
-            text(settings.empty_state_text.as_str())
-                .size(settings.empty_state_font_size)
-                .color(fade(secondary, opacity)),
-        )
-        .center_x(Fill)
-        .center_y(Fill)
-        .width(Fill)
-        .height(Fill)
-        .into()
-    } else {
-        let items = match mode {
-            ViewMode::Icons => icons_view(&filtered, opacity, &settings.icons, primary),
-            ViewMode::Cards => cards_view(&filtered, opacity, &settings.cards, primary, secondary),
-            ViewMode::List => list_view(&filtered, opacity, &settings.list, primary, secondary),
-        };
-
-        scrollable(items).height(Fill).into()
+        return el()
+            .center()
+            .child(txt(
+                settings.empty_state_text.as_str(),
+                settings.empty_state_font_size,
+                fade(secondary, opacity),
+            ));
     }
-}
 
-fn mode_switch<'a>(
-    active: ViewMode,
-    opacity: f32,
-    settings: &'a ModeSwitchConfig,
-    text_primary: Color,
-) -> Element<'a, Message> {
-    let active_color = config::color(&settings.active_background_color);
-    let inactive_color = config::color(&settings.inactive_background_color);
-    let hover_color = config::color(&settings.hover_background_color);
-    let border_color = config::color(&settings.border_color);
-    let font_size = settings.font_size;
-    let padding = [settings.padding_vertical, settings.padding_horizontal];
-    let radius = settings.corner_radius;
-    let active_opacity = settings.active_background_opacity;
-    let inactive_opacity = settings.inactive_background_opacity;
-    let hover_opacity = settings.hover_background_opacity;
-    let border_opacity = settings.border_opacity;
-    let border_width = settings.border_width;
-
-    let mode_button = |mode: ViewMode| {
-        button(
-            text(mode.label(settings))
-                .size(font_size)
-                .color(fade(text_primary, opacity)),
-        )
-        .on_press(Message::SetMode(mode))
-        .padding(padding)
-        .style(move |_theme, status| {
-            let (background, alpha) = if mode == active {
-                (active_color, active_opacity)
-            } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-                (hover_color, hover_opacity)
-            } else {
-                (inactive_color, inactive_opacity)
-            };
-
-            button::Style {
-                background: Some(Background::Color(Color::from_rgba(
-                    background.r,
-                    background.g,
-                    background.b,
-                    alpha * opacity,
-                ))),
-                text_color: fade(text_primary, opacity),
-                border: Border {
-                    radius: border::Radius::from(radius),
-                    width: border_width,
-                    color: Color::from_rgba(
-                        border_color.r,
-                        border_color.g,
-                        border_color.b,
-                        border_opacity * opacity,
-                    ),
-                },
-                shadow: Shadow::default(),
-                ..Default::default()
-            }
-        })
+    let body = match state.view_mode {
+        ViewMode::Icons => icons_view(&filtered, opacity, &settings.icons, primary),
+        ViewMode::Cards => cards_view(
+            &filtered,
+            opacity,
+            &settings.cards,
+            primary,
+            secondary,
+        ),
+        ViewMode::List => list_view(&filtered, opacity, &settings.list, primary, secondary),
+        ViewMode::Settings => unreachable!("handled above"),
     };
 
-    row![
-        mode_button(ViewMode::Icons),
-        mode_button(ViewMode::Cards),
-        mode_button(ViewMode::List),
-    ]
-    .spacing(settings.gap)
-    .into()
+    body.scroll(ScrollSpec::default())
 }
 
-fn icons_view<'a>(
+/// Placeholder settings entries. Like the demo applications, real configurable
+/// preferences arrive with a later phase; these rows establish the Settings
+/// layout's visual structure (icon + title + description + value chip).
+type DemoSetting = (&'static str, &'static str, &'static str, &'static str);
+
+/// (glyph, title, description, value)
+const DEMO_SETTINGS: &[DemoSetting] = &[
+    ("\u{25D0}", "Theme", "Colors and wallpapers", "Dark"),
+    ("\u{25C8}", "Accent color", "Highlight color across the launcher", "Blue"),
+    ("\u{23FB}", "Start with Hyprland", "Launch the launcher on login", "On"),
+    ("\u{2295}", "Language", "Interface language", "English"),
+    ("\u{24D8}", "About", "Ali Glass version", "0.1.0"),
+];
+
+fn settings_view(
+    opacity: f32,
+    settings: &config::SettingsUiConfig,
+    switch_settings: &config::ModeSwitchConfig,
+    text_colors: &config::TextColors,
+) -> El {
+    let rows: Vec<El> = DEMO_SETTINGS
+        .iter()
+        .map(|(glyph, title, description, value)| {
+            setting_row(
+                *glyph,
+                *title,
+                *description,
+                *value,
+                opacity,
+                settings,
+                switch_settings,
+                text_colors,
+            )
+        })
+        .collect();
+
+    // Same centring rule as the other presentations: the summed row block sits
+    // centred inside the PresentationLayer's available width.
+    col().gap(settings.row_spacing).items_center().w_full().children(rows)
+}
+
+fn setting_row(
+    glyph: &'static str,
+    title: &'static str,
+    description: &'static str,
+    value: &'static str,
+    opacity: f32,
+    settings: &config::SettingsUiConfig,
+    switch_settings: &config::ModeSwitchConfig,
+    text_colors: &config::TextColors,
+) -> El {
+    let icon = el()
+        .size(settings.icon_size, settings.icon_size)
+        .center()
+        .radius(settings.icon_corner_radius)
+        .fill(fade(config::color(&switch_settings.inactive_background_color), opacity))
+        .child(txt(
+            glyph,
+            settings.glyph_size,
+            fade(Color::WHITE, opacity),
+        ));
+
+    let title_text = txt(
+        title,
+        settings.title_font_size,
+        fade(config::color(&text_colors.text_primary), opacity),
+    );
+    let description_text = txt(
+        description,
+        settings.description_font_size,
+        fade(config::color(&text_colors.text_secondary), opacity),
+    );
+    let text_column =
+        col().gap(settings.text_spacing).children([title_text, description_text]);
+
+    // The value reads as a compact chip using the mode switch's accent surface.
+    let value_chip = el()
+        .padding(settings.padding_vertical * 0.5)
+        .radius(settings.surface_corner_radius * 0.6)
+        .fill(
+            config::color(&switch_settings.active_background_color)
+                .alpha(switch_settings.active_background_opacity * 0.55 * opacity),
+        )
+        .child(txt(
+            value,
+            settings.value_font_size,
+            fade(Color::WHITE, opacity),
+        ));
+
+    el()
+        .padding(settings.padding_horizontal)
+        .w_full()
+        .radius(settings.surface_corner_radius)
+        .fill(
+            config::color(&settings.surface_color)
+                .alpha(settings.surface_opacity * opacity),
+        )
+        .border(
+            settings.border_width,
+            config::color(&settings.border_color).alpha(settings.border_opacity * opacity),
+        )
+        .child(
+            row()
+                .gap(settings.icon_text_spacing)
+                .items_center()
+                .children([
+                    icon,
+                    text_column,
+                    el().grow(1.0),
+                    value_chip,
+                ]),
+        )
+}
+
+fn icons_view(
     apps: &[DemoApp],
     opacity: f32,
-    settings: &'a IconsUiConfig,
+    settings: &config::IconsUiConfig,
     text_primary: Color,
-) -> Element<'a, Message> {
-    let rows: Vec<Element<'a, Message>> = apps
+) -> El {
+    let rows: Vec<El> = apps
         .chunks(settings.columns.max(1))
         .map(|chunk| {
-            let tiles: Vec<Element<'a, Message>> = chunk
+            let tiles: Vec<El> = chunk
                 .iter()
                 .map(|app| icon_tile(*app, opacity, settings, text_primary))
                 .collect();
-            row(tiles)
-                .spacing(settings.column_spacing)
-                .align_y(Alignment::Center)
-                .into()
+            row().gap(settings.column_spacing).items_center().children(tiles)
         })
         .collect();
 
-    column(rows)
-        .spacing(settings.row_spacing)
-        .width(Fill)
-        .into()
+    // The whole grid block is centred inside the PresentationLayer's available
+    // width instead of hugging its left edge (SPEC 7.1: centred content area).
+    col().gap(settings.row_spacing).items_center().w_full().children(rows)
 }
 
-fn icon_tile<'a>(
+fn icon_tile(
     app: DemoApp,
     opacity: f32,
-    settings: &'a IconsUiConfig,
+    settings: &config::IconsUiConfig,
     text_primary: Color,
-) -> Element<'a, Message> {
-    let color = fade(app.color(), opacity);
-    let icon_border = config::color(&settings.icon_border_color);
-    let icon = container(
-        text(app.glyph)
-            .size(settings.placeholder_glyph_size)
-            .color(fade(Color::WHITE, opacity)),
-    )
-    .width(settings.icon_size)
-    .height(settings.icon_size)
-    .center_x(Fill)
-    .center_y(Fill)
-    .style(move |_theme| container::Style {
-        background: Some(Background::Color(color)),
-        border: Border {
-            radius: border::Radius::from(settings.icon_corner_radius),
-            width: settings.icon_border_width,
-            color: Color::from_rgba(
-                icon_border.r,
-                icon_border.g,
-                icon_border.b,
-                settings.icon_border_opacity * opacity,
-            ),
-        },
-        shadow: Shadow::default(),
-        ..Default::default()
-    });
+) -> El {
+    let icon = el()
+        .size(settings.icon_size, settings.icon_size)
+        .center()
+        .radius(settings.icon_corner_radius)
+        .fill(fade(app.color(), opacity))
+        .border(
+            settings.icon_border_width,
+            config::color(&settings.icon_border_color).alpha(settings.icon_border_opacity * opacity),
+        )
+        .child(txt(app.glyph, settings.placeholder_glyph_size, fade(Color::WHITE, opacity)));
 
-    column![
-        icon,
-        text(app.name)
-            .size(settings.label_font_size)
-            .color(fade(text_primary, opacity)),
-    ]
-    .align_x(Alignment::Center)
-    .spacing(settings.icon_label_spacing)
-    .width(Length::Fixed(settings.tile_width))
-    .into()
+    col()
+        .items_center()
+        .gap(settings.icon_label_spacing)
+        .w(settings.tile_width)
+        .children([
+            icon,
+            txt(app.name, settings.label_font_size, fade(text_primary, opacity)),
+        ])
 }
 
-fn cards_view<'a>(
+fn cards_view(
     apps: &[DemoApp],
     opacity: f32,
-    settings: &'a CardsUiConfig,
+    settings: &config::CardsUiConfig,
     text_primary: Color,
     text_secondary: Color,
-) -> Element<'a, Message> {
-    let rows: Vec<Element<'a, Message>> = apps
+) -> El {
+    let rows: Vec<El> = apps
         .chunks(settings.columns.max(1))
         .map(|chunk| {
-            let cards: Vec<Element<'a, Message>> = chunk
+            let cards: Vec<El> = chunk
                 .iter()
                 .map(|app| app_card(*app, opacity, settings, text_primary, text_secondary))
                 .collect();
-            row(cards)
-                .spacing(settings.column_spacing)
-                .align_y(Alignment::Center)
-                .into()
+            row().gap(settings.column_spacing).items_center().children(cards)
         })
         .collect();
 
-    column(rows)
-        .spacing(settings.row_spacing)
-        .width(Fill)
-        .into()
+    // Same centring rule as the icon grid: the summed card block sits centred
+    // inside the available width, not anchored to the left edge.
+    col().gap(settings.row_spacing).items_center().w_full().children(rows)
 }
 
-fn app_card<'a>(
+fn app_card(
     app: DemoApp,
     opacity: f32,
-    settings: &'a CardsUiConfig,
+    settings: &config::CardsUiConfig,
     text_primary: Color,
     text_secondary: Color,
-) -> Element<'a, Message> {
-    let color = fade(app.color(), opacity);
-    let icon = container(
-        text(app.glyph)
-            .size(settings.icon_size * settings.glyph_scale)
-            .color(fade(Color::WHITE, opacity)),
-    )
-    .width(settings.icon_size)
-    .height(settings.icon_size)
-    .center_x(Fill)
-    .center_y(Fill)
-    .style(move |_theme| container::Style {
-        background: Some(Background::Color(color)),
-        border: Border {
-            radius: border::Radius::from(settings.icon_corner_radius),
-            width: 0.0,
-            color: Color::TRANSPARENT,
-        },
-        ..Default::default()
-    });
+) -> El {
+    let icon = el()
+        .size(settings.icon_size, settings.icon_size)
+        .center()
+        .radius(settings.icon_corner_radius)
+        .fill(fade(app.color(), opacity))
+        .child(txt(
+            app.glyph,
+            settings.icon_size * settings.glyph_scale,
+            fade(Color::WHITE, opacity),
+        ));
 
-    let card_color = config::color(&settings.surface_color);
-    let card_border = config::color(&settings.border_color);
-    container(
-        row![
-            icon,
-            column![
-                text(app.name)
-                    .size(settings.title_font_size)
-                    .color(fade(text_primary, opacity)),
-                text(app.description)
-                    .size(settings.description_font_size)
-                    .color(fade(text_secondary, opacity)),
-                text(app.category)
-                    .size(settings.category_font_size)
-                    .color(fade(text_secondary, opacity)),
-            ]
-            .spacing(settings.text_spacing),
-        ]
-        .spacing(settings.icon_text_spacing)
-        .align_y(Alignment::Center),
-    )
-    .padding(settings.padding)
-    .width(Length::Fixed(settings.width))
-    .style(move |_theme| {
-        panel_card_style(
-            card_color,
-            settings.surface_opacity,
-            card_border,
-            settings.border_opacity,
-            settings.border_width,
-            settings.surface_corner_radius,
-            opacity,
+    let name = txt(app.name, settings.title_font_size, fade(text_primary, opacity));
+    let description = txt(
+        app.description,
+        settings.description_font_size,
+        fade(text_secondary, opacity),
+    );
+    let category = txt(
+        app.category,
+        settings.category_font_size,
+        fade(text_secondary, opacity),
+    );
+    let text_column = col().gap(settings.text_spacing).children([name, description, category]);
+
+    el()
+        .padding(settings.padding)
+        .w(settings.width)
+        .radius(settings.surface_corner_radius)
+        .fill(
+            config::color(&settings.surface_color)
+                .alpha(settings.surface_opacity * opacity),
         )
-    })
-    .into()
+        .border(
+            settings.border_width,
+            config::color(&settings.border_color).alpha(settings.border_opacity * opacity),
+        )
+        .child(
+            row()
+                .gap(settings.icon_text_spacing)
+                .items_center()
+                .children([icon, text_column]),
+        )
 }
 
-fn list_view<'a>(
+fn list_view(
     apps: &[DemoApp],
     opacity: f32,
-    settings: &'a ListUiConfig,
+    settings: &config::ListUiConfig,
     text_primary: Color,
     text_secondary: Color,
-) -> Element<'a, Message> {
-    let rows: Vec<Element<'a, Message>> = apps
+) -> El {
+    let rows: Vec<El> = apps
         .iter()
         .map(|app| app_list_row(*app, opacity, settings, text_primary, text_secondary))
         .collect();
-    column(rows)
-        .spacing(settings.row_spacing)
-        .width(Fill)
-        .into()
+
+    col().gap(settings.row_spacing).children(rows)
 }
 
-fn app_list_row<'a>(
+fn app_list_row(
     app: DemoApp,
     opacity: f32,
-    settings: &'a ListUiConfig,
+    settings: &config::ListUiConfig,
     text_primary: Color,
     text_secondary: Color,
-) -> Element<'a, Message> {
-    let color = fade(app.color(), opacity);
-    let icon = container(
-        text(app.glyph)
-            .size(settings.placeholder_glyph_size)
-            .color(fade(Color::WHITE, opacity)),
-    )
-    .width(settings.icon_size)
-    .height(settings.icon_size)
-    .center_x(Fill)
-    .center_y(Fill)
-    .style(move |_theme| container::Style {
-        background: Some(Background::Color(color)),
-        border: Border {
-            radius: border::Radius::from(settings.icon_corner_radius),
-            width: 0.0,
-            color: Color::TRANSPARENT,
-        },
-        ..Default::default()
-    });
+) -> El {
+    let icon = el()
+        .size(settings.icon_size, settings.icon_size)
+        .center()
+        .radius(settings.icon_corner_radius)
+        .fill(fade(app.color(), opacity))
+        .child(txt(app.glyph, settings.placeholder_glyph_size, fade(Color::WHITE, opacity)));
 
-    let surface_color = config::color(&settings.surface_color);
-    let border_color = config::color(&settings.border_color);
-    container(
-        row![
-            icon,
-            column![
-                text(app.name)
-                    .size(settings.title_font_size)
-                    .color(fade(text_primary, opacity)),
-                text(app.category)
-                    .size(settings.category_font_size)
-                    .color(fade(text_secondary, opacity)),
-            ]
-            .spacing(settings.text_spacing),
-            space::horizontal(),
-            text(settings.disclosure_glyph.as_str())
-                .size(settings.disclosure_glyph_size)
-                .color(fade(text_secondary, opacity)),
-        ]
-        .align_y(Alignment::Center)
-        .spacing(settings.icon_text_spacing),
-    )
-    .padding([settings.padding_vertical, settings.padding_horizontal])
-    .width(Fill)
-    .style(move |_theme| {
-        panel_card_style(
-            surface_color,
-            settings.surface_opacity,
-            border_color,
-            settings.border_opacity,
-            settings.border_width,
-            settings.surface_corner_radius,
-            opacity,
+    let name = txt(app.name, settings.title_font_size, fade(text_primary, opacity));
+    let category = txt(
+        app.category,
+        settings.category_font_size,
+        fade(text_secondary, opacity),
+    );
+    let text_column = col().gap(settings.text_spacing).children([name, category]);
+
+    el()
+        .padding(settings.padding_horizontal)
+        .radius(settings.surface_corner_radius)
+        .fill(
+            config::color(&settings.surface_color)
+                .alpha(settings.surface_opacity * opacity),
         )
-    })
-    .into()
-}
-
-fn panel_card_style(
-    surface_color: Color,
-    surface_opacity: f32,
-    border_color: Color,
-    border_opacity: f32,
-    border_width: f32,
-    corner_radius: f32,
-    animation_opacity: f32,
-) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(Color::from_rgba(
-            surface_color.r,
-            surface_color.g,
-            surface_color.b,
-            surface_opacity * animation_opacity,
-        ))),
-        border: Border {
-            radius: border::Radius::from(corner_radius),
-            width: border_width,
-            color: Color::from_rgba(
-                border_color.r,
-                border_color.g,
-                border_color.b,
-                border_opacity * animation_opacity,
-            ),
-        },
-        shadow: Shadow::default(),
-        ..Default::default()
-    }
-}
-
-fn fade(color: Color, opacity: f32) -> Color {
-    Color::from_rgba(color.r, color.g, color.b, color.a * opacity.clamp(0.0, 1.0))
+        .border(
+            settings.border_width,
+            config::color(&settings.border_color).alpha(settings.border_opacity * opacity),
+        )
+        .child(
+            row()
+                .gap(settings.icon_text_spacing)
+                .items_center()
+                .children([
+                    icon,
+                    text_column,
+                    el().grow(1.0),
+                    txt(
+                        settings.disclosure_glyph.as_str(),
+                        settings.disclosure_glyph_size,
+                        fade(text_secondary, opacity),
+                    ),
+                ]),
+        )
 }

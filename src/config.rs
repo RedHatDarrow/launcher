@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::easing::CubicBezier;
-use iced::Color;
+use rune::Color;
 use serde::Deserialize;
 
 const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
@@ -179,6 +179,9 @@ pub struct TextColors {
 pub struct UiConfig {
     pub default_view: String,
     pub heading: String,
+    /// Deprecated/ignored: the rendered header subtitle mirrors the active
+    /// layout's label from `[ui.mode_switch]`. Kept so existing config files
+    /// still deserialize without warnings.
     pub subtitle: String,
     pub search_placeholder: String,
     pub empty_state_text: String,
@@ -193,6 +196,7 @@ pub struct UiConfig {
     pub icons: IconsUiConfig,
     pub cards: CardsUiConfig,
     pub list: ListUiConfig,
+    pub settings: SettingsUiConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -217,11 +221,19 @@ pub struct ModeSwitchConfig {
     pub label_icons: String,
     pub label_cards: String,
     pub label_list: String,
+    pub label_settings: String,
     pub gap: f32,
     pub font_size: f32,
+    /// Font size of the glyph painted inside each icon-only switch button. The
+    /// switch no longer shows text labels; each layout is a glyph instead.
+    /// Default doubled to 36.0 at the user's request.
+    pub icon_font_size: f32,
     pub padding_vertical: f32,
     pub padding_horizontal: f32,
     pub corner_radius: f32,
+    /// Blue selection pill of the active mode. Selection combines this
+    /// background with the inverted icon color (glyph painted in the sheet
+    /// color instead of the primary text color).
     pub active_background_color: String,
     pub active_background_opacity: f32,
     pub inactive_background_color: String,
@@ -289,6 +301,31 @@ pub struct ListUiConfig {
     pub icon_text_spacing: f32,
     pub disclosure_glyph: String,
     pub disclosure_glyph_size: f32,
+    pub surface_color: String,
+    pub surface_opacity: f32,
+    pub border_color: String,
+    pub border_opacity: f32,
+    pub border_width: f32,
+    pub surface_corner_radius: f32,
+}
+
+/// Presentation settings for the Settings layout. The layout mirrors the List
+/// row structure (icon + title + description + trailing value chip) so the two
+/// presentations stay visually consistent.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsUiConfig {
+    pub row_spacing: f32,
+    pub padding_vertical: f32,
+    pub padding_horizontal: f32,
+    pub icon_size: f32,
+    pub icon_corner_radius: f32,
+    pub glyph_size: f32,
+    pub title_font_size: f32,
+    pub description_font_size: f32,
+    pub value_font_size: f32,
+    pub text_spacing: f32,
+    pub icon_text_spacing: f32,
     pub surface_color: String,
     pub surface_opacity: f32,
     pub border_color: String,
@@ -490,8 +527,8 @@ impl AppConfig {
         for (name, value) in all_color_values(self) {
             validate_color(name, value)?;
         }
-        if !matches!(self.ui.default_view.as_str(), "icons" | "cards" | "list") {
-            return Err("ui.default_view must be icons, cards or list".to_owned());
+        if !matches!(self.ui.default_view.as_str(), "icons" | "cards" | "list" | "settings") {
+            return Err("ui.default_view must be icons, cards, list or settings".to_owned());
         }
         for (name, value) in [
             ("ui.heading", self.ui.heading.as_str()),
@@ -502,6 +539,7 @@ impl AppConfig {
             ("ui.mode_switch.label_icons", self.ui.mode_switch.label_icons.as_str()),
             ("ui.mode_switch.label_cards", self.ui.mode_switch.label_cards.as_str()),
             ("ui.mode_switch.label_list", self.ui.mode_switch.label_list.as_str()),
+            ("ui.mode_switch.label_settings", self.ui.mode_switch.label_settings.as_str()),
         ] {
             if value.trim().is_empty() {
                 return Err(format!("{name} cannot be empty"));
@@ -516,7 +554,7 @@ impl AppConfig {
             }
         }
 
-        // Validate every numeric UI metric before it reaches Iced's layout
+        // Validate every numeric UI metric before it reaches Rune's layout
         // system. This avoids NaN/negative sizes producing broken widget trees.
         for (name, value) in [
             ("ui.heading_title_size", self.ui.heading_title_size),
@@ -525,6 +563,7 @@ impl AppConfig {
             ("ui.search.font_size", self.ui.search.font_size),
             ("ui.search.corner_radius", self.ui.search.corner_radius),
             ("ui.mode_switch.font_size", self.ui.mode_switch.font_size),
+            ("ui.mode_switch.icon_font_size", self.ui.mode_switch.icon_font_size),
             ("ui.mode_switch.corner_radius", self.ui.mode_switch.corner_radius),
             ("ui.icons.tile_width", self.ui.icons.tile_width),
             ("ui.icons.icon_size", self.ui.icons.icon_size),
@@ -546,6 +585,13 @@ impl AppConfig {
             ("ui.list.category_font_size", self.ui.list.category_font_size),
             ("ui.list.disclosure_glyph_size", self.ui.list.disclosure_glyph_size),
             ("ui.list.surface_corner_radius", self.ui.list.surface_corner_radius),
+            ("ui.settings.icon_size", self.ui.settings.icon_size),
+            ("ui.settings.icon_corner_radius", self.ui.settings.icon_corner_radius),
+            ("ui.settings.glyph_size", self.ui.settings.glyph_size),
+            ("ui.settings.title_font_size", self.ui.settings.title_font_size),
+            ("ui.settings.description_font_size", self.ui.settings.description_font_size),
+            ("ui.settings.value_font_size", self.ui.settings.value_font_size),
+            ("ui.settings.surface_corner_radius", self.ui.settings.surface_corner_radius),
         ] {
             finite_positive(name, value)?;
         }
@@ -579,6 +625,12 @@ impl AppConfig {
             ("ui.list.text_spacing", self.ui.list.text_spacing),
             ("ui.list.icon_text_spacing", self.ui.list.icon_text_spacing),
             ("ui.list.border_width", self.ui.list.border_width),
+            ("ui.settings.row_spacing", self.ui.settings.row_spacing),
+            ("ui.settings.padding_vertical", self.ui.settings.padding_vertical),
+            ("ui.settings.padding_horizontal", self.ui.settings.padding_horizontal),
+            ("ui.settings.text_spacing", self.ui.settings.text_spacing),
+            ("ui.settings.icon_text_spacing", self.ui.settings.icon_text_spacing),
+            ("ui.settings.border_width", self.ui.settings.border_width),
             ("sheet.top_highlight.y_offset", self.sheet.top_highlight.y_offset),
         ] {
             finite_non_negative(name, value)?;
@@ -597,6 +649,8 @@ impl AppConfig {
             ("ui.cards.border_opacity", self.ui.cards.border_opacity),
             ("ui.list.surface_opacity", self.ui.list.surface_opacity),
             ("ui.list.border_opacity", self.ui.list.border_opacity),
+            ("ui.settings.surface_opacity", self.ui.settings.surface_opacity),
+            ("ui.settings.border_opacity", self.ui.settings.border_opacity),
         ] {
             finite_range(name, value, 0.0, 1.0)?;
         }
@@ -659,15 +713,14 @@ fn validate_color(name: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Convert a validated #RRGGBB string to an Iced color.
+/// Convert a validated #RRGGBB string to a Rune color.
+///
+/// Rune stores colors in linear sRGB, so `Color::srgb` decodes the packed
+/// `0xRRGGBB` value the same way Iced's `Color::from_rgb` did for sRGB input.
 pub fn color(value: &str) -> Color {
     let digits = value.strip_prefix('#').unwrap_or(value);
     let parsed = u32::from_str_radix(digits, 16).unwrap_or(0);
-    Color::from_rgb(
-        ((parsed >> 16) & 0xFF) as f32 / 255.0,
-        ((parsed >> 8) & 0xFF) as f32 / 255.0,
-        (parsed & 0xFF) as f32 / 255.0,
-    )
+    Color::srgb(parsed)
 }
 
 fn all_color_values(config: &AppConfig) -> Vec<(&'static str, &str)> {
@@ -691,6 +744,8 @@ fn all_color_values(config: &AppConfig) -> Vec<(&'static str, &str)> {
         ("ui.cards.border_color", &config.ui.cards.border_color),
         ("ui.list.surface_color", &config.ui.list.surface_color),
         ("ui.list.border_color", &config.ui.list.border_color),
+        ("ui.settings.surface_color", &config.ui.settings.surface_color),
+        ("ui.settings.border_color", &config.ui.settings.border_color),
     ]
 }
 
@@ -743,10 +798,26 @@ mod tests {
     }
 
     #[test]
+    fn backdrop_close_is_enabled_by_default_and_survives_partial_config() {
+        // SPEC 11.5: close_on_backdrop_click defaults to true; a partial config
+        // that only overrides other [launcher] keys must keep it enabled, so the
+        // root backdrop click-to-close stays active.
+        let defaults = AppConfig::defaults();
+        assert!(defaults.launcher.close_on_backdrop_click);
+
+        let mut merged: toml::Value = toml::from_str(DEFAULT_CONFIG).unwrap();
+        let supplied: toml::Value =
+            toml::from_str("[launcher]\nclose_on_escape = true\n").unwrap();
+        merge_values(&mut merged, &supplied);
+        let parsed: AppConfig = merged.try_into().unwrap();
+        parsed.validate().unwrap();
+
+        assert!(parsed.launcher.close_on_backdrop_click);
+    }
+
+    #[test]
     fn color_parser_reads_rgb_hex() {
         let parsed = color("#336699");
-        assert!((parsed.r - 0.2).abs() < 0.005);
-        assert!((parsed.g - 0.4).abs() < 0.005);
-        assert!((parsed.b - 0.6).abs() < 0.005);
+        assert_eq!(parsed, Color::srgb(0x336699));
     }
 }
