@@ -24,15 +24,32 @@ impl ViewMode {
 
     /// Glyph shown on this layout's mode-switch button (top-right corner). Icons
     /// replace the text labels so the switch stays compact. Plain Unicode covered
-    /// by standard system fonts (no icon-font dependency).
+    /// by standard system fonts (no icon-font dependency). `Cards` is rendered as
+    /// a drawn stack of rectangles (see `cards_stack`) rather than this single
+    /// rectangle, so the mapping here is only a text fallback.
     pub fn glyph(self) -> &'static str {
         match self {
             Self::Icons => "\u{25A6}", // ▦ grid of squares
-            Self::Cards => "\u{25AD}", // ▭ wide card
+            Self::Cards => "\u{25AD}", // ▭ wide card (text fallback; UI draws a stack)
             Self::List => "\u{2630}", // ☰ stacked lines
             Self::Settings => "\u{2699}", // ⚙ gear
         }
     }
+}
+
+/// The `Cards` layout icon: exactly two rounded rectangles stacked vertically —
+/// one card on top of another — so it reads as "cards" instead of a single
+/// rectangle. Two cards with generous height read better than a three-card pile.
+/// Drawn with primitives (not a Unicode glyph) so it stays monochrome and
+/// font-independent, matching the other mode-switch icons. The stack is centered
+/// on both axes (`.center()`) so the cards sit vertically centered inside the
+/// icon box instead of hugging its top edge.
+fn cards_stack(color: Color, icon_size: f32) -> El {
+    let card_w = icon_size * 0.72;
+    let card_h = icon_size * 0.30;
+    let gap = icon_size * 0.10;
+    let card = || el().size(card_w, card_h).radius(card_h * 0.30).fill(color);
+    col().gap(gap).center().children([card(), card()])
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -264,6 +281,16 @@ fn search_field(state: &State, opacity: f32) -> El {
         .color(fade(primary, opacity))
 }
 
+/// The icon painted inside a mode-switch button. `Cards` draws a stack of
+/// rectangles (see `cards_stack`); every other layout uses its text glyph.
+fn mode_icon(mode: ViewMode, color: Color, opacity: f32, icon_size: f32) -> El {
+    let c = fade(color, opacity);
+    match mode {
+        ViewMode::Cards => cards_stack(c, icon_size),
+        _ => txt(mode.glyph(), icon_size, c),
+    }
+}
+
 fn mode_switch(state: &State, opacity: f32) -> El {
     let settings = &state.config.ui.mode_switch;
     let primary = config::color(&state.config.colors.text_primary);
@@ -303,11 +330,7 @@ fn mode_switch(state: &State, opacity: f32) -> El {
             .on_press(move |s: &mut State| {
                 s.view_mode = mode;
             })
-            .child(txt(
-                mode.glyph(),
-                settings.icon_font_size,
-                fade(glyph_color, opacity),
-            ))
+            .child(mode_icon(mode, glyph_color, opacity, settings.icon_font_size))
     };
 
     row().gap(settings.gap).children([

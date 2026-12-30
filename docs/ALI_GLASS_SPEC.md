@@ -1,9 +1,9 @@
 # Ali Glass — Especificação do Projeto
 
 > **Tipo de documento:** especificação funcional, visual e técnica  
-> **Versão da especificação:** 3.4  
+> **Versão da especificação:** 3.8  
 > **Data:** 29/12/2026  
-> **Estado:** baseline normativa 3.4; o `ViewModeSwitch` destaca o modo ativo pela pílula azul de seleção (`active_background_color`) combinada com a inversão da cor do ícone (glifo na cor da folha em vez da cor primária do texto), a pedido do usuário. A arquitetura de composição por camadas da seção 4 permanece aprovada. Detalhes de implementação e decisões de produto ainda pendentes estão marcados como **A DEFINIR**.  
+> **Estado:** baseline normativa 3.8; a pilha de dois cartões do modo Cartões no `ViewModeSwitch` é centralizada no eixo vertical dentro da caixa do ícone (não ancorada no topo). A arquitetura de composição por camadas da seção 4 permanece aprovada. Detalhes de implementação e decisões de produto ainda pendentes estão marcados como **A DEFINIR**.  
 > **Idioma deste documento:** português (Brasil)
 
 ---
@@ -790,6 +790,8 @@ O modo padrão inicial é `icons`.
 A troca de modo não deve alterar a organização subjacente nem os dados da biblioteca.
 
 O `ViewModeSwitch` exibe um ícone por layout (glifo da fonte de interface ou SVG/texture atlas futuro), em vez do nome do layout; os rótulos textuais configuráveis do seletor passam a alimentar o subtítulo do cabeçalho, que deve corresponder ao rótulo do layout ativo. O modo ativo é destacado pela **pílula azul de seleção** (`active_background_color`, opacidade `active_background_opacity`) combinada com a **inversão da cor do ícone**: o glifo do seletor ativo é pintado na cor da folha em vez da cor primária do texto. Os demais estados do seletor continuam definidos em `[ui.mode_switch]`.
+
+O ícone do modo **Cartões** não é um glifo único: é desenhado como **exatamente dois retângulos arredondados empilhados verticalmente** (um cartão sobre o outro), para comunicar "cartões" (plural) em vez de um único retângulo; a pilha de três cartões foi avaliada e rejeitada por legibilidade. A pilha deve ser **centralizada no eixo vertical** dentro da caixa do ícone (não ancorada no topo), mantendo os cartões centralizados horizontalmente. Os dois cartões são compostos por primitivas (não por um caractere Unicode), permanecem monocromáticos e independentes de fonte, e recebem a mesma cor/inversão do seletor ativo. Os modos Ícones, Lista e Configurações continuam usando glifos de texto.
 
 ## 7.3 Valores padrão do modo Ícones
 
@@ -1679,6 +1681,9 @@ Ao continuar o projeto:
 | 3.3 | 29/12/2026 | O `ViewModeSwitch` destaca o modo ativo pela inversão do ícone (glifo na cor da folha sobre pílula na cor primária do texto), sem cor de destaque azul; `active_background_color` passa a ser legada e ignorada. O tamanho dos glifos do seletor (`icon_font_size`) é dobrado de `18` para `36`. Atualiza as seções 7.2, 7.8 e 11.5 e o resumo normativo. |
 | 3.4 | 29/12/2026 | Correção a pedido do usuário: a pílula de seleção do `ViewModeSwitch` volta a usar o azul `active_background_color`; o que muda no modo ativo é a cor do ícone, que é invertido (glifo na cor da folha em vez da cor primária do texto). `active_background_color` deixa de ser legada. Atualiza o cabeçalho, as seções 7.2, 7.8 e 11.5 e o resumo normativo. |
 | 3.5 | 29/12/2026 | Correção a pedido do usuário: o backdrop deve cobrir toda a saída, inclusive a barra do Noctalia. `exclusive_zone` negativo passa a mapear para "ignorar zonas exclusivas de outras superfícies" (antes colapsava para "nenhuma zona", e a superfície parava antes da barra). Atualiza o cabeçalho, a seção 11.3 e o resumo normativo. |
+| 3.6 | 29/12/2026 | A pedido do usuário: o ícone do modo Cartões no `ViewModeSwitch` passa a ser desenhado como uma pilha de retângulos arredondados (um cartão sobre o outro) em vez de um glifo único, para comunicar "cartões"; a pilha é composta por primitivas, monocromática e independente de fonte, e herda a cor/inversão do seletor ativo. Atualiza a seção 7.2 e o cabeçalho. |
+| 3.7 | 29/12/2026 | Refinamento a pedido do usuário: a pilha de três cartões foi avaliada como ruim e o ícone do modo Cartões passa a usar exatamente dois cartões empilhados verticalmente, com proporções ajustadas (cartões mais altos, vão menor). Atualiza a seção 7.2 e o cabeçalho. |
+| 3.8 | 29/12/2026 | Correção a pedido do usuário: a pilha de dois cartões do modo Cartões estava ancorada no topo da caixa do ícone; passa a ser centralizada no eixo vertical (mantendo a centralização horizontal). Atualiza a seção 7.2 e o cabeçalho. |
 
 ---
 
