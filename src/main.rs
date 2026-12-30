@@ -207,9 +207,19 @@ fn configured_layer(config: &AppConfig) -> rune::WaylandLayer {
     }
 }
 
+/// Maps the configured exclusive zone to Rune's semantics. The project config documents
+/// `-1` as "ignora zonas exclusivas de outras superfícies" (config/default.toml), so
+/// negative values map to `ExclusiveZone::Ignore`: the surface is placed at the true
+/// output edges even above surfaces that reserve exclusive zones (panels/bars such as
+/// the Noctalia bar). Previously negative values collapsed to `ExclusiveZone::None`,
+/// which keeps the surface clear of other surfaces' exclusive zones — that made the
+/// backdrop stop just short of the bar instead of covering it (SPEC 4.12, 11.3).
 fn configured_exclusive_zone(config: &AppConfig) -> rune::ExclusiveZone {
-    if config.layer_shell.exclusive_zone > 0 {
-        rune::ExclusiveZone::Reserve(config.layer_shell.exclusive_zone.max(0) as u32)
+    let zone = config.layer_shell.exclusive_zone;
+    if zone > 0 {
+        rune::ExclusiveZone::Reserve(zone as u32)
+    } else if zone < 0 {
+        rune::ExclusiveZone::Ignore
     } else {
         rune::ExclusiveZone::None
     }
@@ -464,5 +474,32 @@ mod tests {
     fn multi_character_text_is_not_a_chord_character() {
         assert_eq!(layout_chord(&event(Key::Text("ab".to_owned()), ALT)), None);
         assert_eq!(chord_char(&event(Key::Text(String::new()), ALT)), None);
+    }
+
+    #[test]
+    fn exclusive_zone_maps_negative_to_ignore_and_zero_to_none() {
+        // config/default.toml documents -1 as "ignora zonas exclusivas de outras
+        // superfícies": the launcher must cover the full output, including bars that
+        // reserve an exclusive zone (e.g. the Noctalia bar). Each branch is exercised
+        // with an explicit value (never relying on the default's own value).
+        let mut config = AppConfig::defaults();
+        config.layer_shell.exclusive_zone = -7;
+        assert_eq!(
+            configured_exclusive_zone(&config),
+            rune::ExclusiveZone::Ignore,
+            "negative exclusive_zone must ignore other surfaces' exclusive zones"
+        );
+        config.layer_shell.exclusive_zone = 0;
+        assert_eq!(
+            configured_exclusive_zone(&config),
+            rune::ExclusiveZone::None,
+            "zero exclusive_zone declares no zone"
+        );
+        config.layer_shell.exclusive_zone = 36;
+        assert_eq!(
+            configured_exclusive_zone(&config),
+            rune::ExclusiveZone::Reserve(36),
+            "positive exclusive_zone reserves that many pixels"
+        );
     }
 }

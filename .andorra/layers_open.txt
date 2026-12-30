@@ -1,0 +1,17 @@
+Monitor HDMI-A-1:
+	Layer level 0 (background):
+		Layer 55d12cafed30: xywh: 0 0 3840 2160, a: 1, namespace: noctalia-wallpaper, pid: 816180
+	Layer level 1 (bottom):
+	Layer level 2 (top):
+		Layer 55d12b8fe210: xywh: 0 2112 3840 48, a: 1, namespace: noctalia-bar-default, pid: 816180
+		Layer 55d12d10dc00: xywh: 0 2010 3840 114, a: 1, namespace: noctalia-dock, pid: 816180
+		Layer 55d12d766460: xywh: 0 0 2 2, a: 1, namespace: hot_corner_top_left, pid: 816180
+		Layer 55d12db348f0: xywh: 3838 0 2 2, a: 1, namespace: hot_corner_top_right, pid: 816180
+		Layer 55d12e044bf0: xywh: 0 2158 2 2, a: 1, namespace: hot_corner_bottom_left, pid: 816180
+		Layer 55d12dec67b0: xywh: 3838 2158 2 2, a: 1, namespace: hot_corner_bottom_right, pid: 816180
+	Layer level 3 (overlay):
+		Layer 55d12dc0da10: xywh: 3262 8 576 2108, a: 1, namespace: noctalia-notification, pid: 816180
+		Layer 55d12ce489e0: xywh: 0 0 3840 2160, a: 1, namespace: ali-launcher, pid: 1135869
+
+
+

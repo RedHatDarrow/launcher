@@ -1119,7 +1119,7 @@ Versão do schema do arquivo.
 - `layer`: padrão `overlay`;
 - `output`: padrão `active`; deve permitir nome de saída e, se suportado, `all`;
 - `keyboard_interactivity`: padrão `exclusive`;
-- `exclusive_zone`;
+- `exclusive_zone`: inteiro. Valores positivos reservam essa quantidade de pixels para outras superfícies; `0` não declara zona; valores negativos (padrão `-1`) fazem a superfície **ignorar** as zonas exclusivas de outras superfícies, cobrindo toda a saída inclusive painéis/barras (ex.: barra do Noctalia). Valores negativos nunca podem colapsar para "nenhuma zona" (evitar lacunas na cobertura do backdrop);
 - margens superior, direita, inferior e esquerda;
 - largura e altura da superfície;
 - âncoras (`top`, `bottom`, `left`, `right`);
@@ -1678,6 +1678,7 @@ Ao continuar o projeto:
 | 3.2 | 29/12/2026 | Adiciona o modo Configurações (`settings`) como quarto renderer de `PresentationLayer` (`SettingsPanel`), com painel próprio não acoplado à pesquisa; o subtítulo do `HeaderLayer` passa a corresponder ao rótulo do layout ativo (lido dos rótulos do seletor); o `ViewModeSwitch` exibe ícones por layout em vez de rótulos textuais. Atualiza as seções 4.5, 6.6, 7.1, 7.2, 11.5, os critérios de aceitação e o resumo normativo. |
 | 3.3 | 29/12/2026 | O `ViewModeSwitch` destaca o modo ativo pela inversão do ícone (glifo na cor da folha sobre pílula na cor primária do texto), sem cor de destaque azul; `active_background_color` passa a ser legada e ignorada. O tamanho dos glifos do seletor (`icon_font_size`) é dobrado de `18` para `36`. Atualiza as seções 7.2, 7.8 e 11.5 e o resumo normativo. |
 | 3.4 | 29/12/2026 | Correção a pedido do usuário: a pílula de seleção do `ViewModeSwitch` volta a usar o azul `active_background_color`; o que muda no modo ativo é a cor do ícone, que é invertido (glifo na cor da folha em vez da cor primária do texto). `active_background_color` deixa de ser legada. Atualiza o cabeçalho, as seções 7.2, 7.8 e 11.5 e o resumo normativo. |
+| 3.5 | 29/12/2026 | Correção a pedido do usuário: o backdrop deve cobrir toda a saída, inclusive a barra do Noctalia. `exclusive_zone` negativo passa a mapear para "ignorar zonas exclusivas de outras superfícies" (antes colapsava para "nenhuma zona", e a superfície parava antes da barra). Atualiza o cabeçalho, a seção 11.3 e o resumo normativo. |
 
 ---
 
@@ -1687,7 +1688,7 @@ O Ali Glass deve ser um lançador/biblioteca visual de aplicativos Linux, escrit
 
 Cada camada deve possuir propriedades visuais e trilhas de animação próprias quando aplicáveis. O sistema deve suportar animações locais e de grupo, com herança explícita e determinística. Animação não é uma camada. Camada lógica não implica textura GPU exclusiva: alvos intermediários devem ser usados quando efeitos de grupo, especialmente opacidade pós-composição, exigirem isolamento correto.
 
-O backdrop deve cobrir toda a saída, inclusive a área ocupada futuramente pela folha, e nunca pode ser excluído dos bounds da folha nem ser afetado pela opacidade dela. A folha e seu conteúdo devem ser compostos em alvo transparente isolado quando necessário, receber uma única opacidade de grupo e então ser compostos sobre o backdrop. Pastas e overlays futuros devem respeitar z-order e hit-testing explícitos.
+O backdrop deve cobrir toda a saída — inclusive painéis/barras que reservam zona exclusiva (a superfície layer-shell ignora essas zonas, `exclusive_zone` negativo) — inclusive a área ocupada futuramente pela folha, e nunca pode ser excluído dos bounds da folha nem ser afetado pela opacidade dela. A folha e seu conteúdo devem ser compostos em alvo transparente isolado quando necessário, receber uma única opacidade de grupo e então ser compostos sobre o backdrop. Pastas e overlays futuros devem respeitar z-order e hit-testing explícitos.
 
 A geometria da folha permanece centralizada, com ocupação padrão de 80% da saída, limite de 3072 × 1728 logical px, padding interno padrão de 10%, cantos superellipse e animação de entrada definida nesta especificação. O backdrop usa preto `#000000` a 1% e fade padrão de 750 ms; a entrada da folha começa após 250 ms e cresce durante 500 ms, começando em 85%, assentando a partir de 95% e usando deslocamento inicial de 25% da altura final. A opacidade padrão do grupo da folha acompanha a mesma curva de `sheet_scale`.
 
