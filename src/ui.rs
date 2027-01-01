@@ -533,7 +533,14 @@ pub fn app_header(state: &State, opacity: f32, content_width: f32, scale: f32) -
     let primary = config::color(&text_colors.text_primary);
     let secondary = config::color(&text_colors.text_secondary);
 
-    let title = txt(settings.heading.as_str(), settings.heading_title_size, fade(primary, opacity));
+    // Title and subtitle follow the same 4K scaling rule as the search bar, so by
+    // default the title renders at exactly the search string's size and the
+    // subtitle at 2/3 of it (user request; SPEC 7.7).
+    let title = txt(
+        settings.heading.as_str(),
+        settings.heading_title_size * scale,
+        fade(primary, opacity),
+    );
     // The subtitle mirrors the active layout's configured label (Icons / Cards /
     // List / Settings), so the heading always names the presentation on screen.
     let switch = &settings.mode_switch;
@@ -543,7 +550,11 @@ pub fn app_header(state: &State, opacity: f32, content_width: f32, scale: f32) -
         ViewMode::List => switch.label_list.as_str(),
         ViewMode::Settings => switch.label_settings.as_str(),
     };
-    let subtitle = txt(subtitle_label, settings.heading_subtitle_size, fade(secondary, opacity));
+    let subtitle = txt(
+        subtitle_label,
+        settings.heading_subtitle_size * scale,
+        fade(secondary, opacity),
+    );
     let heading_text = col().gap(settings.heading_text_spacing).children([title, subtitle]);
 
     // LaunchOS search pill (UI-03): a compact centred pill (~345px at the 1920px

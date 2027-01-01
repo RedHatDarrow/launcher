@@ -639,17 +639,20 @@ fn sheet(state: &State, geometry: OverlayGeometry) -> El {
     // this budget so the page indicator stays visible and nothing overflows the
     // sheet (SPEC 7.2).
     let ui = &state.config.ui;
+    // The header's text and the search pill scale together by the 4K rule, so the
+    // first-frame height estimate must use the same factor (SPEC 7.6/7.7).
+    let scale = ref_scale(state.surface.0);
     // SPEC 7.6: the space between the search bar and the presentation objects is
     // half of the space between the search bar and the sheet's top edge. The
     // pill sits vertically centred inside the single header row, so the space
     // above it is the sheet's top padding plus the row's slack above the pill.
     // Both terms come from the settled geometry so the gap stays stable while
     // the entrance animation scales the sheet.
-    let pill_height = ui.search.font_size * LINE_FACTOR
-        + 2.0 * ui.search.padding_vertical
+    let pill_height = (ui.search.font_size * LINE_FACTOR + 2.0 * ui.search.padding_vertical) * scale
         + 2.0 * ui.search.border_width;
     let heading_block =
-        (ui.heading_title_size + ui.heading_subtitle_size) * LINE_FACTOR + ui.heading_text_spacing;
+        (ui.heading_title_size + ui.heading_subtitle_size) * scale * LINE_FACTOR
+            + ui.heading_text_spacing;
     let header_height = if state.header_height > 0.5 {
         state.header_height
     } else {
@@ -674,7 +677,7 @@ fn sheet(state: &State, geometry: OverlayGeometry) -> El {
     // the SPEC's ~80% content area; HeaderLayer keeps its natural height and PresentationLayer
     // takes the remaining space via grow, so the internal layers occupy the sheet's content area
     // instead of hugging their content.
-    let header = app_header(state, 1.0, settled_content_width, ref_scale(state.surface.0))
+    let header = app_header(state, 1.0, settled_content_width, scale)
         .on_layout_tx(|s: &mut State, rect: [f32; 4], _tx: &mut Tx| {
             let h = rect[3];
             if h > 0.5 && (h - s.header_height).abs() > 0.5 {

@@ -123,8 +123,8 @@ heading = "Applications"
 search_placeholder = "Search Applications" # verbatim LaunchOS (UI-03)
 empty_state_text = "No applications found"
 empty_state_font_size = 16.0
-heading_title_size = 29.0
-heading_subtitle_size = 14.0
+heading_title_size = 16.0 # por padrão igual à fonte da barra de pesquisa ([ui.search].font_size)
+heading_subtitle_size = 10.67 # 2/3 do título
 heading_text_spacing = 5.0
 heading_content_spacing = 16.0
 
