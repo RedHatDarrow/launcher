@@ -1058,9 +1058,11 @@ fn setting_card(
             fade(Color::WHITE, opacity),
         ));
 
-    // A modified option gets a pencil action beside its value chip (SPEC 11.6):
-    // clicking it persists the current-session value into the user config, making
-    // it the user's default and clearing the modified marker.
+    // A modified option gets a pencil action to the LEFT of its value chip
+    // (SPEC 11.6): clicking it persists the current-session value into the user
+    // config, making it the user's default and clearing the modified marker. The
+    // chip stays the right-most element so the argument never moves when the
+    // marker appears or disappears (user request).
     let pencil = if modified && !save_key.is_empty() {
         Some(
             el()
@@ -1084,12 +1086,15 @@ fn setting_card(
 
     // The inner row fills the card's content box (`.w_full()`: 100% of the width
     // left after the card's padding and border), so the `grow(1.0)` spacer
-    // absorbs the free space and anchors the value chip (and the pencil beside it)
-    // to the right edge of the card, respecting every padding/border value.
-    let mut row_children = vec![icon, text_column, el().grow(1.0), value_chip];
+    // absorbs the free space and anchors the value chip — and the pencil just
+    // before it — to the right edge of the card, respecting every padding/border
+    // value. The chip is always the right-most element: the argument does not
+    // move when the modification marker appears or disappears.
+    let mut row_children = vec![icon, text_column, el().grow(1.0)];
     if let Some(pencil_el) = pencil {
         row_children.push(pencil_el);
     }
+    row_children.push(value_chip);
 
     el()
         .padding(settings.padding_horizontal)
