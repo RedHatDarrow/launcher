@@ -315,6 +315,8 @@ fn spec(title: &'static str, size: (f32, f32)) -> AppSpec<State> {
         poll: Some(poll),
         on_key: Some(on_key),
         setup: Some(setup),
+        // The whole interface uses Inter Variable (SPEC 3.43).
+        families: (ui::UI_FONT, "ui-monospace"),
         ..AppSpec::without_init(title, size, view)
     }
 }
@@ -344,7 +346,12 @@ fn run_overlay(config: AppConfig) -> Result<(), Box<dyn Error>> {
         // surface is the fullscreen layer-shell overlay below. This mirrors the Rune
         // `overlay-lab` picker, the reference pattern for a fullscreen interactive
         // overlay: a windowless host app, a prewarmed overlay, and explicit key grab.
-        let mut host = App::new(AppSpec::new("Ali Glass", seed, || (), carrier_view)).windowless();
+        let mut host_spec = AppSpec::new("Ali Glass", seed, || (), carrier_view);
+        // The whole interface uses Inter Variable (SPEC 3.43); overlays inherit
+        // these family slots from the host AppSpec (OverlayDefaults::from_spec),
+        // so host-drawn text (tooltips) also uses it.
+        host_spec.families = (ui::UI_FONT, "ui-monospace");
+        let mut host = App::new(host_spec).windowless();
         // Store the app handle so the overlay's Escape key and single-instance
         // toggle can quit the whole app; `Tx::quit` alone does not stop a
         // windowless host, so the app-level handle is the reliable exit.

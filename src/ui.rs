@@ -1,8 +1,8 @@
 use std::sync::OnceLock;
 
 use rune::{
-    Align, Color, El, LineCap, ScrollSpec, Shape, TextStyle, WheelEvent, canvas, col, el, row, text,
-    text_input,
+    Align, Color, El, Family, LineCap, ScrollSpec, Shape, TextStyle, WheelEvent, canvas, col, el,
+    row, text, text_input,
 };
 
 use crate::{State, config::self};
@@ -255,18 +255,26 @@ pub fn demo_apps() -> &'static [DemoApp] {
     })
 }
 
+/// The single font family of the whole interface (SPEC 3.43): Inter Variable,
+/// installed on the user's system (`fc-list` family "Inter Variable"). Every
+/// text style pins it explicitly so the interface never depends on the default
+/// "Inter" slot resolving to a fallback face.
+pub const UI_FONT: &str = "Inter Variable";
+
 fn font(size: f32) -> TextStyle {
-    TextStyle::new(size, 400.0)
+    TextStyle::new(size, 400.0).family(Family::Named(UI_FONT))
 }
 
 fn fade(color: Color, opacity: f32) -> Color {
     color.alpha(color.a * opacity.clamp(0.0, 1.0))
 }
 
-/// Semibold label font. LaunchOS grid labels are semibold (~17-18px) while body
-/// text stays regular weight (400).
+/// Medium label font. LaunchOS grid labels are emphasized (~17-18px) while body
+/// text stays regular weight (400). Weight policy (SPEC 3.44): medium (500) is
+/// the emphasis weight used wherever bold would otherwise be used — no weight
+/// >= 700 exists anywhere in the interface.
 fn label_font(size: f32) -> TextStyle {
-    TextStyle::new(size, 600.0)
+    TextStyle::new(size, 500.0).family(Family::Named(UI_FONT))
 }
 
 /// Approximate number of label characters that fit in `available_width` at
@@ -1327,7 +1335,7 @@ fn icon_tile(
         .hover(tile_hover())
         .child(txt(app.glyph, glyph_size, fade(Color::WHITE, opacity)));
 
-    // LaunchOS label: semibold, single line + ellipsis when the name is too long
+    // LaunchOS label: medium weight, single line + ellipsis when the name is too long
     // for the cell width (the horizontal pitch), plus the reference's subtle
     // drop shadow (UI-02: "sombra sutil").
     let label = ellipsize(app.name, label_char_budget(cell_width, label_size));
@@ -1527,6 +1535,17 @@ mod tests {
         assert!((search_pill_width(2.0, 4000.0) - 690.0).abs() < 1e-6);
         assert!((search_pill_width(1.0, 300.0) - 300.0).abs() < 1e-6);
         assert!((search_pill_width(0.5, 4000.0) - 240.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn every_text_style_pins_inter_variable_and_never_uses_bold() {
+        // SPEC 3.44: the whole interface uses Inter Variable; the emphasis
+        // weight is medium (500) — bold (>= 700) is never used.
+        assert_eq!(font(16.0).family, Family::Named(UI_FONT));
+        assert_eq!(label_font(16.0).family, Family::Named(UI_FONT));
+        assert_eq!(UI_FONT, "Inter Variable");
+        assert_eq!(font(16.0).weight, 400.0);
+        assert_eq!(label_font(16.0).weight, 500.0);
     }
 
     #[test]
