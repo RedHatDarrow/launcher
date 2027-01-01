@@ -231,17 +231,7 @@ impl State {
             ViewMode::List => self.config.ui.list.icon_size,
             ViewMode::Settings => self.config.ui.settings.icon_size,
         };
-        // Auto (0) jumps to the first concrete preset; from a preset the cycle
-        // climbs and wraps back to Auto.
-        let next = if current <= 0.5 {
-            128.0
-        } else {
-            ICON_SIZE_PRESETS
-                .iter()
-                .copied()
-                .find(|preset| *preset > current + 0.5)
-                .unwrap_or(0.0)
-        };
+        let next = next_icon_size(current);
         match mode {
             ViewMode::Icons => self.config.ui.icons.icon_size = next,
             ViewMode::Cards => self.config.ui.cards.icon_size = next,
@@ -298,9 +288,27 @@ impl State {
 }
 
 /// Standard icon resolutions offered by the Settings layout's icon-size cards
-/// (SPEC 7.2): icon assets ship at predefined sizes, so the cycle steps through
-/// the usual ones instead of arbitrary values.
-pub const ICON_SIZE_PRESETS: [f32; 7] = [64.0, 96.0, 128.0, 160.0, 192.0, 224.0, 256.0];
+/// (SPEC 7.2): the cycle steps through these intervals (32–256 in steps of 16)
+/// instead of arbitrary values.
+pub const ICON_SIZE_PRESETS: [f32; 15] = [
+    32.0, 48.0, 64.0, 80.0, 96.0, 112.0, 128.0, 144.0, 160.0, 176.0, 192.0, 208.0, 224.0,
+    240.0, 256.0,
+];
+
+/// The next value of the Settings icon-size cycle (SPEC 7.2). Pure and tested:
+/// Auto (`0`) jumps to the first concrete preset; from a preset the cycle climbs
+/// the standard resolutions and wraps back to Auto after the last one.
+pub fn next_icon_size(current: f32) -> f32 {
+    if current <= 0.5 {
+        ICON_SIZE_PRESETS[0]
+    } else {
+        ICON_SIZE_PRESETS
+            .iter()
+            .copied()
+            .find(|preset| *preset > current + 0.5)
+            .unwrap_or(0.0)
+    }
+}
 
 fn spec(title: &'static str, size: (f32, f32)) -> AppSpec<State> {
     AppSpec {
@@ -808,6 +816,25 @@ mod tests {
     fn multi_character_text_is_not_a_chord_character() {
         assert_eq!(layout_chord(&event(Key::Text("ab".to_owned()), ALT)), None);
         assert_eq!(chord_char(&event(Key::Text(String::new()), ALT)), None);
+    }
+
+    /// SPEC 7.2: the Settings icon-size card cycles through the standard
+    /// intervals (32–256 in steps of 16) with Auto: Auto → 32 → … → 256 → Auto.
+    #[test]
+    fn icon_size_cycle_steps_through_the_standard_intervals() {
+        assert_eq!(ICON_SIZE_PRESETS.len(), 15);
+        let expected = [
+            32.0, 48.0, 64.0, 80.0, 96.0, 112.0, 128.0, 144.0, 160.0, 176.0, 192.0, 208.0,
+            224.0, 240.0, 256.0, 0.0,
+        ];
+        let mut value = 0.0; // Auto
+        for want in expected {
+            value = next_icon_size(value);
+            assert_eq!(value, want, "ciclo de tamanho de ícone");
+        }
+        // A session value that is not a preset advances to the next larger one.
+        assert_eq!(next_icon_size(100.0), 112.0);
+        assert_eq!(next_icon_size(256.0), 0.0);
     }
 
     #[test]
