@@ -1,0 +1,67 @@
+# Ali Glass — tema "day" (dia / claro)
+# Sobreposição de TEMA apenas: cores e opacidades. As métricas de layout
+# (tamanhos, espaçamentos, colunas, raios, rótulos) vivem em config.toml.
+# Este arquivo é mesclado sobre config.toml quando `theme = "day"`.
+# Vidro cinza-claro quase opaco com backdrop preto praticamente transparente.
+
+[background]
+color = "#000000"
+opacity = 0.01
+
+[sheet]
+color = "#e4e7eC"
+opacity = 0.95
+border_color = "#FFFFFF"
+border_opacity = 0.72
+
+[sheet.shadow]
+color = "#000000"
+opacity_per_layer = 0.014
+
+[sheet.top_highlight]
+color = "#FFFFFF"
+opacity = 0.38
+
+[colors]
+text_primary = "#25292F"
+text_secondary = "#5B6470"
+
+[ui.search]
+background_color = "#FFFFFF"
+background_opacity = 0.52
+border_color = "#FFFFFF"
+border_opacity = 0.82
+selection_color = "#0A84FF"
+selection_opacity = 0.24
+
+[ui.mode_switch]
+active_background_color = "#0A84FF"
+active_background_opacity = 0.84
+inactive_background_color = "#687382"
+inactive_background_opacity = 0.12
+hover_background_color = "#FFFFFF"
+hover_background_opacity = 0.56
+border_color = "#FFFFFF"
+border_opacity = 0.72
+
+[ui.icons]
+icon_border_color = "#FFFFFF"
+icon_border_opacity = 0.68
+
+[ui.cards]
+surface_color = "#FFFFFF"
+surface_opacity = 0.42
+border_color = "#FFFFFF"
+border_opacity = 0.78
+
+[ui.list]
+surface_color = "#FFFFFF"
+surface_opacity = 0.48
+border_color = "#FFFFFF"
+border_opacity = 0.78
+
+[ui.settings]
+surface_color = "#FFFFFF"
+surface_opacity = 0.48
+border_color = "#FFFFFF"
+border_opacity = 0.78

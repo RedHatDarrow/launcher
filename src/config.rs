@@ -10,11 +10,50 @@ use rune::Color;
 use serde::Deserialize;
 
 const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
+const THEME_DAY_CONFIG: &str = include_str!("../config/theme_day.toml");
+const THEME_NIGHT_CONFIG: &str = include_str!("../config/theme_night.toml");
+
+/// Built-in theme overlays keyed by the `theme` selector in config.toml.
+fn builtin_theme(name: &str) -> Option<&'static str> {
+    match name {
+        "day" => Some(THEME_DAY_CONFIG),
+        "night" => Some(THEME_NIGHT_CONFIG),
+        _ => None,
+    }
+}
+
+/// Parse a built-in theme overlay into a TOML table.
+fn parse_theme(name: &str) -> Result<toml::Value, String> {
+    let source = builtin_theme(name)
+        .ok_or_else(|| format!("unknown theme '{name}'; expected 'day' or 'night'"))?;
+    toml::from_str(source).map_err(|error| format!("invalid theme '{name}': {error}"))
+}
+
+/// Load a theme overlay for `name`. A user file `<config_dir>/theme_<name>.toml`
+/// takes precedence over the built-in overlay with the same name.
+fn load_theme_overlay(directory: &Path, name: &str) -> Result<toml::Value, String> {
+    let user_path = directory.join(format!("theme_{name}.toml"));
+    if user_path.is_file() {
+        let source = fs::read_to_string(&user_path)
+            .map_err(|error| format!("could not read {}: {error}", user_path.display()))?;
+        return toml::from_str(&source)
+            .map_err(|error| format!("invalid TOML in {}: {error}", user_path.display()));
+    }
+    parse_theme(name)
+}
+
+fn default_theme() -> String {
+    "day".to_owned()
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppConfig {
     pub schema_version: u32,
+    /// Active theme overlay ("day" or "night"). Theme colors/opacities live in
+    /// theme_*.toml and are merged over config.toml at load time.
+    #[serde(default = "default_theme")]
+    pub theme: String,
     pub launcher: LauncherConfig,
     pub backend: BackendConfig,
     pub layer_shell: LayerShellConfig,
@@ -315,6 +354,29 @@ pub struct ListUiConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsUiConfig {
+    /// Number of columns in the Settings card grid. The Settings layout is
+    /// presented like the Cards layout (fixed-width cards in a centred grid),
+    /// with two columns by user request. Each card takes half of the available
+    /// content width; if that half would be narrower than the minimum card width
+    /// (physical `min_card_width_inches` from the kernel EDID, or the
+    /// `min_card_width_fallback_fraction` fallback when the EDID is unavailable)
+    /// the grid collapses to one full-width column.
+    pub columns: usize,
+    pub column_spacing: f32,
+    /// DEPRECATED/ignored: the card width is now derived at runtime (half of the
+    /// available content width, collapsing to one column below the minimum).
+    /// Kept only so pre-existing configs still parse.
+    pub card_width: f32,
+    /// Minimum real-world card width, in inches of physical screen width. The
+    /// grid collapses from two half-width columns to one full-width column when a
+    /// half-width card would be narrower than this. The physical size comes from
+    /// the kernel EDID (window-manager independent; see src/screen.rs).
+    pub min_card_width_inches: f32,
+    /// Fallback minimum card width, as a fraction of the screen's logical width
+    /// (0.10 = 10% of the screen). Used only when the kernel reports no usable
+    /// physical size (no EDID data); 0 disables the fallback so the grid never
+    /// collapses (SPEC 7.2).
+    pub min_card_width_fallback_fraction: f32,
     pub row_spacing: f32,
     pub padding_vertical: f32,
     pub padding_horizontal: f32,
@@ -338,7 +400,13 @@ impl AppConfig {
     /// Parse the embedded defaults. The embedded TOML is validated by tests and
     /// is also the template copied to the user's config directory.
     pub fn defaults() -> Self {
-        toml::from_str(DEFAULT_CONFIG).expect("embedded Ali Glass defaults must be valid")
+        let mut merged: toml::Value =
+            toml::from_str(DEFAULT_CONFIG).expect("embedded defaults must be valid");
+        let theme = parse_theme("day").expect("embedded day theme must be valid");
+        merge_values(&mut merged, &theme);
+        merged
+            .try_into()
+            .expect("embedded Ali Glass defaults must be valid")
     }
 
     /// Load the user's configuration, creating it on first launch.
@@ -376,9 +444,29 @@ impl AppConfig {
         }
 
         match options.open(&path) {
-            Ok(mut file) => file
-                .write_all(DEFAULT_CONFIG.as_bytes())
-                .map_err(|error| format!("could not write {}: {error}", path.display()))?,
+            Ok(mut file) => {
+                file.write_all(DEFAULT_CONFIG.as_bytes())
+                    .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+                // Seed the built-in theme files next to config.toml on first launch
+                // so the user can inspect and customize them. Existing files are
+                // never overwritten.
+                for (theme_name, theme_source) in [
+                    ("day", THEME_DAY_CONFIG),
+                    ("night", THEME_NIGHT_CONFIG),
+                ] {
+                    let theme_path = directory.join(format!("theme_{theme_name}.toml"));
+                    let mut theme_options = OpenOptions::new();
+                    theme_options.write(true).create_new(true);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        theme_options.mode(0o600);
+                    }
+                    if let Ok(mut theme_file) = theme_options.open(&theme_path) {
+                        let _ = theme_file.write_all(theme_source.as_bytes());
+                    }
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => {
                 return Err(format!("could not create {}: {error}", path.display()));
@@ -387,15 +475,53 @@ impl AppConfig {
 
         let source = fs::read_to_string(&path)
             .map_err(|error| format!("could not read {}: {error}", path.display()))?;
-        let mut merged: toml::Value = toml::from_str(DEFAULT_CONFIG)
-            .map_err(|error| format!("embedded defaults are invalid: {error}"))?;
         let supplied: toml::Value = toml::from_str(&source)
             .map_err(|error| format!("invalid TOML in {}: {error}", path.display()))?;
 
+        // Resolve the active theme, then layer the theme overlay under any
+        // explicit user overrides so inline keys still win.
+        let theme_name = supplied
+            .get("theme")
+            .and_then(toml::Value::as_str)
+            .unwrap_or("day")
+            .to_owned();
+        let theme_overlay = load_theme_overlay(directory, &theme_name)?;
+
+        let mut merged: toml::Value = toml::from_str(DEFAULT_CONFIG)
+            .map_err(|error| format!("embedded defaults are invalid: {error}"))?;
+        merge_values(&mut merged, &theme_overlay);
         merge_values(&mut merged, &supplied);
         let config: Self = merged
             .try_into()
             .map_err(|error| format!("invalid settings in {}: {error}", path.display()))?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Re-load the config with a specific theme, for runtime theme switching.
+    /// Reads the existing config file (no creation) and merges with the given
+    /// theme overlay. Returns an error if the file is missing or invalid.
+    pub fn reload_with_theme(theme: &str) -> Result<Self, String> {
+        let path = config_path()?;
+        let directory = path
+            .parent()
+            .ok_or_else(|| "configuration path has no parent directory".to_owned())?;
+
+        let source =
+            fs::read_to_string(&path).map_err(|error| format!("could not read {}: {error}", path.display()))?;
+        let supplied: toml::Value = toml::from_str(&source)
+            .map_err(|error| format!("invalid TOML in {}: {error}", path.display()))?;
+
+        let theme_overlay = load_theme_overlay(directory, theme)?;
+
+        let mut merged: toml::Value = toml::from_str(DEFAULT_CONFIG)
+            .map_err(|error| format!("embedded defaults are invalid: {error}"))?;
+        merge_values(&mut merged, &theme_overlay);
+        merge_values(&mut merged, &supplied);
+        let mut config: Self = merged
+            .try_into()
+            .map_err(|error| format!("invalid settings in {}: {error}", path.display()))?;
+        config.theme = theme.to_owned();
         config.validate()?;
         Ok(config)
     }
@@ -585,6 +711,8 @@ impl AppConfig {
             ("ui.list.category_font_size", self.ui.list.category_font_size),
             ("ui.list.disclosure_glyph_size", self.ui.list.disclosure_glyph_size),
             ("ui.list.surface_corner_radius", self.ui.list.surface_corner_radius),
+            ("ui.settings.card_width", self.ui.settings.card_width),
+            ("ui.settings.min_card_width_inches", self.ui.settings.min_card_width_inches),
             ("ui.settings.icon_size", self.ui.settings.icon_size),
             ("ui.settings.icon_corner_radius", self.ui.settings.icon_corner_radius),
             ("ui.settings.glyph_size", self.ui.settings.glyph_size),
@@ -597,6 +725,13 @@ impl AppConfig {
         }
 
         finite_range("ui.cards.glyph_scale", self.ui.cards.glyph_scale, 0.05, 1.0)?;
+
+        finite_range(
+            "ui.settings.min_card_width_fallback_fraction",
+            self.ui.settings.min_card_width_fallback_fraction,
+            0.0,
+            1.0,
+        )?;
 
         for (name, value) in [
             ("ui.heading_text_spacing", self.ui.heading_text_spacing),
@@ -625,6 +760,7 @@ impl AppConfig {
             ("ui.list.text_spacing", self.ui.list.text_spacing),
             ("ui.list.icon_text_spacing", self.ui.list.icon_text_spacing),
             ("ui.list.border_width", self.ui.list.border_width),
+            ("ui.settings.column_spacing", self.ui.settings.column_spacing),
             ("ui.settings.row_spacing", self.ui.settings.row_spacing),
             ("ui.settings.padding_vertical", self.ui.settings.padding_vertical),
             ("ui.settings.padding_horizontal", self.ui.settings.padding_horizontal),
@@ -753,6 +889,14 @@ fn all_color_values(config: &AppConfig) -> Vec<(&'static str, &str)> {
 mod tests {
     use super::*;
 
+    /// DEFAULT_CONFIG merged with a built-in theme overlay (the full base).
+    fn merged_base(theme: &str) -> toml::Value {
+        let mut merged: toml::Value = toml::from_str(DEFAULT_CONFIG).unwrap();
+        let overlay = parse_theme(theme).unwrap();
+        merge_values(&mut merged, &overlay);
+        merged
+    }
+
     #[test]
     fn embedded_default_config_deserializes_and_validates() {
         let config = AppConfig::defaults();
@@ -767,8 +911,34 @@ mod tests {
     }
 
     #[test]
+    fn settings_layout_defaults_to_a_two_column_card_grid() {
+        // SPEC 7.2 (3.17): the Settings layout mirrors the Cards layout —
+        // fixed-width cards in a grid — with exactly two columns.
+        let config = AppConfig::defaults();
+        config.validate().expect("default config should be valid");
+        assert_eq!(config.ui.settings.columns, 2);
+        assert!(config.ui.settings.card_width > 0.0);
+        assert_eq!(config.ui.settings.min_card_width_inches, 3.0);
+        // SPEC 7.2 (3.19): without EDID data the collapse threshold falls back
+        // to 10% of the screen's logical width.
+        assert!((config.ui.settings.min_card_width_fallback_fraction - 0.10).abs() < 0.001);
+        assert!(config.ui.settings.column_spacing >= 0.0);
+
+        // A partial user config that only overrides other [ui.settings] keys
+        // must inherit the two-column grid defaults (SPEC 11.6 merge order).
+        let mut merged: toml::Value = merged_base("day");
+        let supplied: toml::Value =
+            toml::from_str("[ui.settings]\nrow_spacing = 30.0\n").unwrap();
+        merge_values(&mut merged, &supplied);
+        let parsed: AppConfig = merged.try_into().unwrap();
+        parsed.validate().unwrap();
+        assert_eq!(parsed.ui.settings.columns, 2);
+        assert_eq!(parsed.ui.settings.row_spacing, 30.0);
+    }
+
+    #[test]
     fn partial_configuration_inherits_unspecified_defaults() {
-        let mut merged: toml::Value = toml::from_str(DEFAULT_CONFIG).unwrap();
+        let mut merged: toml::Value = merged_base("day");
         let supplied: toml::Value = toml::from_str(
             "[layout]\nscreen_fraction = 0.75\n[animation]\nsheet_initial_vertical_offset_percent = 25.0\n",
         )
@@ -785,7 +955,7 @@ mod tests {
 
     #[test]
     fn legacy_easing_key_remains_accepted() {
-        let mut merged: toml::Value = toml::from_str(DEFAULT_CONFIG).unwrap();
+        let mut merged: toml::Value = merged_base("day");
         let supplied: toml::Value = toml::from_str(
             "[animation]\neasing = \"ease_out_quart\"\n",
         )
@@ -805,7 +975,7 @@ mod tests {
         let defaults = AppConfig::defaults();
         assert!(defaults.launcher.close_on_backdrop_click);
 
-        let mut merged: toml::Value = toml::from_str(DEFAULT_CONFIG).unwrap();
+        let mut merged: toml::Value = merged_base("day");
         let supplied: toml::Value =
             toml::from_str("[launcher]\nclose_on_escape = true\n").unwrap();
         merge_values(&mut merged, &supplied);
@@ -819,5 +989,44 @@ mod tests {
     fn color_parser_reads_rgb_hex() {
         let parsed = color("#336699");
         assert_eq!(parsed, Color::srgb(0x336699));
+    }
+
+    #[test]
+    fn theme_selector_defaults_to_day() {
+        let config = AppConfig::defaults();
+        assert_eq!(config.theme, "day");
+    }
+
+    #[test]
+    fn night_theme_overrides_day_values() {
+        let merged = merged_base("night");
+        let config: AppConfig = merged.try_into().unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.sheet.color, "#1E2126");
+        assert_eq!(config.colors.text_primary, "#E8EAED");
+        assert_eq!(config.ui.cards.surface_opacity, 0.08);
+    }
+
+    #[test]
+    fn both_builtin_themes_merge_and_validate() {
+        for theme in ["day", "night"] {
+            let config: AppConfig = merged_base(theme).try_into().unwrap();
+            config.validate().unwrap();
+        }
+    }
+
+    #[test]
+    fn unknown_theme_is_rejected() {
+        assert!(parse_theme("foo").is_err());
+    }
+
+    #[test]
+    fn inline_theme_key_overrides_overlay() {
+        let mut merged = merged_base("day");
+        let supplied: toml::Value = toml::from_str("[sheet]\ncolor = \"#123456\"\n").unwrap();
+        merge_values(&mut merged, &supplied);
+        let config: AppConfig = merged.try_into().unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.sheet.color, "#123456");
     }
 }

@@ -1,9 +1,22 @@
-# Ali Glass — configuração padrão (schema v1)
+# Ali Glass — configuração (schema v1, formato enxuto)
 # Dimensões em pixels lógicos; opacidades entre 0.0 e 1.0.
 # O programa copia este arquivo para $XDG_CONFIG_HOME/ali-glass/config.toml
 # (ou ~/.config/ali-glass/config.toml) na primeira execução.
+#
+# NOVA POLÍTICA DE TEMA: as cores e opacidades (o "tema") foram extraídas
+# para theme_day.toml e theme_night.toml, na mesma pasta. Este arquivo guarda
+# apenas o seletor de tema (`theme`) e as configurações não-tema (comportamento,
+# camada, layout, animação e métricas de UI). Na carga, o tema escolhido é
+# mesclado sobre este arquivo; chaves ausentes herdam os defaults embutidos.
+#
+# ESTADO DA SESSÃO: o último layout aberto e o tema ativo NÃO vivem aqui — são
+# gravados pelo lançador em $XDG_STATE_HOME/ali-glass/state.toml (SPEC 11.7) e
+# sobrescrevem este arquivo na inicialização.
 
 schema_version = 1
+
+# Tema ativo: "day" ou "night". Pode ser trocado a qualquer momento.
+theme = "day"
 
 [launcher]
 namespace = "ali-launcher"
@@ -75,31 +88,23 @@ backdrop_fade = [0.215, 0.61, 0.355, 1.0]
 sheet_scale = [0.85, 0.09, 0.15, 0.91]
 sheet_position = [0.85, 0.09, 0.15, 0.91]
 
-# Vidro cinza-claro quase opaco com backdrop preto praticamente transparente.
-# O blur e a vibrancy são aplicados pelo compositor Hyprland, não por este TOML.
+# Geometria da folha e do fundo. As cores/opacidades do vidro (o "tema")
+# vivem no tema ativo (theme_day.toml / theme_night.toml).
 [background]
 covers_output = true
-color = "#000000"
-opacity = 0.01
 
 [sheet]
-color = "#e4e7eC"
-opacity = 0.95
 corner_shape = "superellipse"
 corner_exponent = 4.4
 corner_segments_per_corner = 24
 corner_radius_ratio = 0.035
 corner_radius_min = 24.0
 corner_radius_max = 42.0
-border_color = "#FFFFFF"
-border_opacity = 0.72
 border_width = 1.2
 
 [sheet.shadow]
 enabled = true
-color = "#000000"
 layers = 6
-opacity_per_layer = 0.014
 spread_start = 2.0
 spread_step = 2.2
 y_offset_start = 8.0
@@ -107,16 +112,10 @@ y_offset_step = 1.5
 
 [sheet.top_highlight]
 enabled = true
-color = "#FFFFFF"
-opacity = 0.38
 width = 1.0
 y_offset = 1.2
 start_x_fraction = 0.12
 end_x_fraction = 0.88
-
-[colors]
-text_primary = "#25292F"
-text_secondary = "#5B6470"
 
 [ui]
 default_view = "icons" # "icons", "cards", "list" ou "settings"
@@ -138,13 +137,7 @@ font_size = 16.0
 padding_vertical = 14.0
 padding_horizontal = 18.0
 corner_radius = 15.0
-background_color = "#FFFFFF"
-background_opacity = 0.52
-border_color = "#FFFFFF"
-border_opacity = 0.82
 border_width = 1.0
-selection_color = "#0A84FF"
-selection_opacity = 0.24
 
 [ui.mode_switch]
 # Rótulos de cada layout. O switch superior direito exibe ícones (glyphs);
@@ -159,18 +152,10 @@ icon_font_size = 36.0
 padding_vertical = 9.0
 padding_horizontal = 14.0
 corner_radius = 12.0
-# Pílula de seleção do modo ativo (azul). A seleção combina esta cor de
-# fundo com a INVERSÃO da cor do ícone (glifo na cor da folha em vez da cor
-# primária do texto).
-active_background_color = "#0A84FF"
-active_background_opacity = 0.84
-inactive_background_color = "#687382"
-inactive_background_opacity = 0.12
-hover_background_color = "#FFFFFF"
-hover_background_opacity = 0.56
-border_color = "#FFFFFF"
-border_opacity = 0.72
 border_width = 1.0
+# A cor de fundo da pílula de seleção do modo ativo vem do tema
+# (ui.mode_switch.active_background_color). A seleção combina essa cor com a
+# INVERSÃO da cor do ícone (glifo na cor da folha em vez da cor primária).
 
 [ui.icons]
 columns = 6
@@ -179,8 +164,6 @@ row_spacing = 28.0
 tile_width = 98.0
 icon_size = 72.0
 icon_corner_radius = 20.0
-icon_border_color = "#FFFFFF"
-icon_border_opacity = 0.68
 icon_border_width = 1.0
 placeholder_glyph_size = 28.0
 label_font_size = 13.0
@@ -200,10 +183,6 @@ title_font_size = 16.0
 description_font_size = 12.0
 category_font_size = 11.0
 text_spacing = 5.0
-surface_color = "#FFFFFF"
-surface_opacity = 0.42
-border_color = "#FFFFFF"
-border_opacity = 0.78
 border_width = 1.0
 surface_corner_radius = 16.0
 
@@ -220,16 +199,23 @@ text_spacing = 3.0
 icon_text_spacing = 14.0
 disclosure_glyph = "›"
 disclosure_glyph_size = 22.0
-surface_color = "#FFFFFF"
-surface_opacity = 0.48
-border_color = "#FFFFFF"
-border_opacity = 0.78
 border_width = 1.0
 surface_corner_radius = 16.0
 
 [ui.settings]
-# Layout Settings: linhas ícone + título + descrição + chip de valor.
-# Espelha as métricas do layout List para manter as duas apresentações coerentes.
+# Layout Settings: grade de cartões com duas colunas (mesma estrutura do
+# layout Cards), cada cartão com ícone + título + descrição + chip de valor.
+# A largura do cartão é derivada em runtime: metade do conteúdo disponível.
+# Se essa metade ficar abaixo de `min_card_width_inches` (largura física real,
+# lida do EDID do kernel — independente do compositor), a grade colapsa para
+# uma coluna única em largura total.
+# Se o kernel não informar tamanho físico (sem dados de EDID), o limite passa a
+# ser `min_card_width_fallback_fraction` da largura lógica da tela (0.10 = 10%).
+columns = 2
+column_spacing = 16.0
+card_width = 320.0 # DEPRECATED/ignored: a largura é derivada em runtime (metade do conteúdo disponível)
+min_card_width_inches = 3.0
+min_card_width_fallback_fraction = 0.10
 row_spacing = 8.0
 padding_vertical = 10.0
 padding_horizontal = 14.0
@@ -241,9 +227,5 @@ description_font_size = 12.0
 value_font_size = 13.0
 text_spacing = 3.0
 icon_text_spacing = 14.0
-surface_color = "#FFFFFF"
-surface_opacity = 0.48
-border_color = "#FFFFFF"
-border_opacity = 0.78
 border_width = 1.0
 surface_corner_radius = 16.0

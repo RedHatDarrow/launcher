@@ -50,3 +50,6 @@
 *.tar.gz
 *.tgz
 home_config
+
+# Local cargo home with the pinned rune git dependency (build infra, not source)
+.cargo-home/

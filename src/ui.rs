@@ -22,34 +22,67 @@ impl ViewMode {
         }
     }
 
-    /// Glyph shown on this layout's mode-switch button (top-right corner). Icons
-    /// replace the text labels so the switch stays compact. Plain Unicode covered
-    /// by standard system fonts (no icon-font dependency). `Cards` is rendered as
-    /// a drawn stack of rectangles (see `cards_stack`) rather than this single
-    /// rectangle, so the mapping here is only a text fallback.
-    pub fn glyph(self) -> &'static str {
+    /// The stable name of the layout, as persisted in the session state
+    /// (SPEC 11.7, `state.toml`) and matched by `[ui].default_view`.
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Icons => "\u{25A6}", // ▦ grid of squares
-            Self::Cards => "\u{25AD}", // ▭ wide card (text fallback; UI draws a stack)
-            Self::List => "\u{2630}", // ☰ stacked lines
-            Self::Settings => "\u{2699}", // ⚙ gear
+            Self::Icons => "icons",
+            Self::Cards => "cards",
+            Self::List => "list",
+            Self::Settings => "settings",
         }
     }
+
+    /// Whether the layout presents programs (`icons`, `cards`, `list`).
+    /// Settings does not: it is a settings panel, so it never counts as
+    /// "the last layout used" in the session state (SPEC 11.7).
+    pub fn is_presentation_layout(self) -> bool {
+        !matches!(self, Self::Settings)
+    }
 }
+
+// The Icons, Cards and List mode-switch icons are drawn with `el()` primitives
+// so that each one fills exactly the `icon_box × icon_box` content box and is
+// centered on both axes (identical padding for all buttons). The Settings icon
+// keeps its previously approved Unicode gear glyph (\u{2699}): the primitive
+// gear drawing (circle with four teeth) was evaluated and rejected by the user.
+// The glyph is enlarged by 1.45× (~45%) inside the fixed-size button card so it
+// optically matches the three primitive icons, and is rendered inside a square
+// container with `.center()` that grows with the glyph — perfectly centered on
+// both axes — visually centered exactly like the three primitive icons.
 
 /// The `Cards` layout icon: exactly two rounded rectangles stacked vertically —
 /// one card on top of another — so it reads as "cards" instead of a single
 /// rectangle. Two cards with generous height read better than a three-card pile.
-/// Drawn with primitives (not a Unicode glyph) so it stays monochrome and
-/// font-independent, matching the other mode-switch icons. The stack is centered
-/// on both axes (`.center()`) so the cards sit vertically centered inside the
-/// icon box instead of hugging its top edge.
+/// The stack is centered on both axes (`.center()`) and the two cards fill the
+/// icon box exactly (`2 * card_h + gap == icon_size`).
 fn cards_stack(color: Color, icon_size: f32) -> El {
-    let card_w = icon_size * 0.72;
-    let card_h = icon_size * 0.30;
-    let gap = icon_size * 0.10;
-    let card = || el().size(card_w, card_h).radius(card_h * 0.30).fill(color);
+    let gap = icon_size * 0.12;
+    let card_h = (icon_size - gap) / 2.0;
+    let card_w = icon_size * 0.84;
+    let card = || el().size(card_w, card_h).radius(card_h * 0.26).fill(color);
     col().gap(gap).center().children([card(), card()])
+}
+
+/// The `Icons` layout icon: a 2×2 grid of rounded squares filling the icon box
+/// (`2 * side + gap == icon_size` on both axes).
+fn icons_grid(color: Color, icon_size: f32) -> El {
+    let gap = icon_size * 0.12;
+    let side = (icon_size - gap) / 2.0;
+    let cell = || el().size(side, side).radius(side * 0.18).fill(color);
+    col().gap(gap).center().children([
+        row().gap(gap).children([cell(), cell()]),
+        row().gap(gap).children([cell(), cell()]),
+    ])
+}
+
+/// The `List` layout icon: three full-width horizontal bars filling the icon box
+/// (`3 * bar_h + 2 * gap == icon_size` on the vertical axis).
+fn list_bars(color: Color, icon_size: f32) -> El {
+    let gap = icon_size * 0.16;
+    let bar_h = (icon_size - 2.0 * gap) / 3.0;
+    let bar = || el().size(icon_size, bar_h).radius(bar_h / 2.0).fill(color);
+    col().gap(gap).center().children([bar(), bar(), bar()])
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -281,13 +314,28 @@ fn search_field(state: &State, opacity: f32) -> El {
         .color(fade(primary, opacity))
 }
 
-/// The icon painted inside a mode-switch button. `Cards` draws a stack of
-/// rectangles (see `cards_stack`); every other layout uses its text glyph.
+/// The icon painted inside a mode-switch button. Icons, Cards and List are
+/// drawn with primitives so each one fills exactly the `icon_box × icon_box`
+/// content box (identical border/padding for all four) and is perfectly
+/// centered inside the button. Settings keeps its previously approved gear
+/// glyph (\u{2699}) — the primitive gear was rejected by the user — enlarged
+/// by 1.45× (~45%) inside the fixed-size card, centered on both axes via a
+/// centered square wrapper that grows with the glyph (removes font-metric
+/// slack).
 fn mode_icon(mode: ViewMode, color: Color, opacity: f32, icon_size: f32) -> El {
     let c = fade(color, opacity);
     match mode {
+        ViewMode::Icons => icons_grid(c, icon_size),
         ViewMode::Cards => cards_stack(c, icon_size),
-        _ => txt(mode.glyph(), icon_size, c),
+        ViewMode::List => list_bars(c, icon_size),
+        // The gear glyph is enlarged by 1.45× (≈45%) inside its button card so
+        // it optically matches the three primitive icons; the wrapper grows
+        // with the glyph and stays centered, so the glyph remains perfectly
+        // centered within the fixed `button_side × button_side` card.
+        ViewMode::Settings => {
+            let gear = icon_size * 1.45;
+            col().size(gear, gear).center().children([txt("\u{2699}", gear, c)])
+        }
     }
 }
 
@@ -298,11 +346,18 @@ fn mode_switch(state: &State, opacity: f32) -> El {
     // selected icon.
     let sheet = config::color(&state.config.sheet.color);
 
-    // Icon-only buttons: each layout is represented by a glyph instead of its
-    // text label. The selected layout keeps the blue selection pill
+    // Icon-only buttons: each layout is represented by a drawn icon instead of
+    // its text label. The selected layout keeps the blue selection pill
     // (`active_background_color`); what changes on selection is the ICON color,
-    // which is inverted — the glyph is painted in the sheet color instead of the
+    // which is inverted — the icon is painted in the sheet color instead of the
     // primary text color.
+    // Every layout icon lives inside an identical fixed `button_side ×
+    // button_side` box, so the four switch buttons have identical
+    // border/padding. Icons, Cards and List are drawn with primitives that fill
+    // the `icon_box × icon_box` content box; Settings keeps its approved gear
+    // glyph rendered inside the same box.
+    let icon_box = settings.icon_font_size;
+    let button_side = icon_box + settings.padding_vertical * 2.0;
     let make_button = |mode: ViewMode| -> El {
         let selected = state.view_mode == mode;
         let (fill, alpha, glyph_color) = if selected {
@@ -318,9 +373,16 @@ fn mode_switch(state: &State, opacity: f32) -> El {
                 primary,
             )
         };
+        let label = match mode {
+            ViewMode::Icons => settings.label_icons.as_str(),
+            ViewMode::Cards => settings.label_cards.as_str(),
+            ViewMode::List => settings.label_list.as_str(),
+            ViewMode::Settings => settings.label_settings.as_str(),
+        };
 
         el()
-            .padding(settings.padding_vertical)
+            .size(button_side, button_side)
+            .center()
             .radius(settings.corner_radius)
             .fill(fill.alpha(alpha * opacity))
             .border(
@@ -328,9 +390,12 @@ fn mode_switch(state: &State, opacity: f32) -> El {
                 config::color(&settings.border_color).alpha(settings.border_opacity * opacity),
             )
             .on_press(move |s: &mut State| {
-                s.view_mode = mode;
+                s.set_view_mode(mode);
             })
-            .child(mode_icon(mode, glyph_color, opacity, settings.icon_font_size))
+            // Hovering a layout icon shows a balloon naming that layout.
+            .help(label)
+            .help_above()
+            .child(mode_icon(mode, glyph_color, opacity, icon_box))
     };
 
     row().gap(settings.gap).children([
@@ -341,7 +406,7 @@ fn mode_switch(state: &State, opacity: f32) -> El {
     ])
 }
 
-pub fn app_presentation(state: &State, opacity: f32) -> El {
+pub fn app_presentation(state: &State, opacity: f32, content_width: f32, min_card_px: f32) -> El {
     let settings = &state.config.ui;
     let text_colors = &state.config.colors;
     let primary = config::color(&text_colors.text_primary);
@@ -355,6 +420,9 @@ pub fn app_presentation(state: &State, opacity: f32) -> El {
             &settings.settings,
             &state.config.ui.mode_switch,
             text_colors,
+            &state.theme,
+            content_width,
+            min_card_px,
         )
         .scroll(ScrollSpec::default());
     }
@@ -396,14 +464,14 @@ pub fn app_presentation(state: &State, opacity: f32) -> El {
     body.scroll(ScrollSpec::default())
 }
 
-/// Placeholder settings entries. Like the demo applications, real configurable
-/// preferences arrive with a later phase; these rows establish the Settings
+/// Placeholder settings entries (excluding the interactive Theme toggle,
+/// which is rendered separately). Like the demo applications, real configurable
+/// preferences arrive with a later phase; these cards establish the Settings
 /// layout's visual structure (icon + title + description + value chip).
 type DemoSetting = (&'static str, &'static str, &'static str, &'static str);
 
 /// (glyph, title, description, value)
 const DEMO_SETTINGS: &[DemoSetting] = &[
-    ("\u{25D0}", "Theme", "Colors and wallpapers", "Dark"),
     ("\u{25C8}", "Accent color", "Highlight color across the launcher", "Blue"),
     ("\u{23FB}", "Start with Hyprland", "Launch the launcher on login", "On"),
     ("\u{2295}", "Language", "Interface language", "English"),
@@ -415,29 +483,88 @@ fn settings_view(
     settings: &config::SettingsUiConfig,
     switch_settings: &config::ModeSwitchConfig,
     text_colors: &config::TextColors,
+    theme: &str,
+    content_width: f32,
+    min_card_px: f32,
 ) -> El {
-    let rows: Vec<El> = DEMO_SETTINGS
-        .iter()
-        .map(|(glyph, title, description, value)| {
-            setting_row(
-                *glyph,
-                *title,
-                *description,
-                *value,
-                opacity,
-                settings,
-                switch_settings,
-                text_colors,
-            )
-        })
-        .collect();
+    // The interactive theme toggle card replaces the former static "Theme" entry.
+    // Clicking it flips between "day" and "night", re-loading the config with the
+    // opposite theme overlay so every color and opacity updates immediately.
+    let theme_label = if theme == "night" { "Night" } else { "Day" };
+    let theme_glyph = if theme == "night" { "\u{233E}" } else { "\u{2600}" }; // ☽ / ☀
 
-    // Same centring rule as the other presentations: the summed row block sits
+    // Column / card-width policy (SPEC 7.2): the grid targets `settings.columns`
+    // (two by default) half-width cards. If a card at that column count would be
+    // narrower than the minimum (`min_card_px`: the physical minimum from the
+    // kernel EDID — window-manager independent — or, when the EDID reports no
+    // usable size, the configured fraction of the screen width), the grid
+    // collapses to a single full-width column so cards never shrink below the
+    // configured minimum size.
+    let target_columns = settings.columns.max(1);
+    let gap = settings.column_spacing;
+    let per_card = (content_width - gap * (target_columns as f32 - 1.0)) / target_columns as f32;
+    let collapsed = target_columns > 1 && per_card < min_card_px;
+    let column_count = if collapsed { 1 } else { target_columns };
+    let card_width = (content_width - gap * (column_count as f32 - 1.0)) / column_count as f32;
+
+    let toggle_card = theme_toggle_card(
+        theme_glyph,
+        "Theme",
+        "Switch between day and night appearance",
+        theme_label,
+        opacity,
+        settings,
+        switch_settings,
+        text_colors,
+        card_width,
+    );
+
+    let mut cards: Vec<El> = vec![toggle_card];
+    cards.extend(DEMO_SETTINGS.iter().map(|(glyph, title, description, value)| {
+        setting_card(
+            *glyph,
+            *title,
+            *description,
+            *value,
+            opacity,
+            settings,
+            switch_settings,
+            text_colors,
+            card_width,
+        )
+    }));
+
+    // Same centring rule as the other presentations: the summed card block sits
     // centred inside the PresentationLayer's available width.
+    let mut rows: Vec<El> = Vec::new();
+    let mut row_items: Vec<El> = Vec::new();
+    for card in cards {
+        row_items.push(card);
+        if row_items.len() == column_count {
+            rows.push(
+                row()
+                    .gap(gap)
+                    .items_center()
+                    .children(std::mem::take(&mut row_items)),
+            );
+        }
+    }
+    if !row_items.is_empty() {
+        rows.push(
+            row()
+                .gap(gap)
+                .items_center()
+                .children(row_items),
+        );
+    }
+
     col().gap(settings.row_spacing).items_center().w_full().children(rows)
 }
 
-fn setting_row(
+/// Interactive theme toggle card: same visual structure as a regular setting
+/// card (icon + title + description + value chip), but the value chip is a
+/// clickable button that toggles between "day" and "night" themes.
+fn theme_toggle_card(
     glyph: &'static str,
     title: &'static str,
     description: &'static str,
@@ -446,6 +573,89 @@ fn setting_row(
     settings: &config::SettingsUiConfig,
     switch_settings: &config::ModeSwitchConfig,
     text_colors: &config::TextColors,
+    card_width: f32,
+) -> El {
+    let icon = el()
+        .size(settings.icon_size, settings.icon_size)
+        .center()
+        .radius(settings.icon_corner_radius)
+        .fill(fade(config::color(&switch_settings.inactive_background_color), opacity))
+        .child(txt(
+            glyph,
+            settings.glyph_size,
+            fade(Color::WHITE, opacity),
+        ));
+
+    let title_text = txt(
+        title,
+        settings.title_font_size,
+        fade(config::color(&text_colors.text_primary), opacity),
+    );
+    let description_text = txt(
+        description,
+        settings.description_font_size,
+        fade(config::color(&text_colors.text_secondary), opacity),
+    );
+    let text_column =
+        col().gap(settings.text_spacing).children([title_text, description_text]);
+
+    // The value chip is a clickable button that toggles the theme.
+    let toggle_button = el()
+        .padding(settings.padding_vertical * 0.5)
+        .radius(settings.surface_corner_radius * 0.6)
+        .fill(
+            config::color(&switch_settings.active_background_color)
+                .alpha(switch_settings.active_background_opacity * 0.55 * opacity),
+        )
+        .on_press(|s: &mut State| {
+            s.toggle_theme();
+        })
+        .child(txt(
+            value,
+            settings.value_font_size,
+            fade(Color::WHITE, opacity),
+        ));
+
+    el()
+        .padding(settings.padding_horizontal)
+        .w(card_width)
+        .radius(settings.surface_corner_radius)
+        .fill(
+            config::color(&settings.surface_color)
+                .alpha(settings.surface_opacity * opacity),
+        )
+        .border(
+            settings.border_width,
+            config::color(&settings.border_color).alpha(settings.border_opacity * opacity),
+        )
+        // The inner row fills the card's content box (`.w_full()`: 100% of the
+        // width left after the card's padding and border), so the `grow(1.0)`
+        // spacer absorbs the free space and anchors the toggle chip to the
+        // right edge of the card, respecting every padding/border value.
+        .child(
+            row()
+                .w_full()
+                .gap(settings.icon_text_spacing)
+                .items_center()
+                .children([
+                    icon,
+                    text_column,
+                    el().grow(1.0),
+                    toggle_button,
+                ]),
+        )
+}
+
+fn setting_card(
+    glyph: &'static str,
+    title: &'static str,
+    description: &'static str,
+    value: &'static str,
+    opacity: f32,
+    settings: &config::SettingsUiConfig,
+    switch_settings: &config::ModeSwitchConfig,
+    text_colors: &config::TextColors,
+    card_width: f32,
 ) -> El {
     let icon = el()
         .size(settings.icon_size, settings.icon_size)
@@ -487,7 +697,7 @@ fn setting_row(
 
     el()
         .padding(settings.padding_horizontal)
-        .w_full()
+        .w(card_width)
         .radius(settings.surface_corner_radius)
         .fill(
             config::color(&settings.surface_color)
@@ -497,8 +707,13 @@ fn setting_row(
             settings.border_width,
             config::color(&settings.border_color).alpha(settings.border_opacity * opacity),
         )
+        // The inner row fills the card's content box (`.w_full()`: 100% of the
+        // width left after the card's padding and border), so the `grow(1.0)`
+        // spacer absorbs the free space and anchors the value chip to the
+        // right edge of the card, respecting every padding/border value.
         .child(
             row()
+                .w_full()
                 .gap(settings.icon_text_spacing)
                 .items_center()
                 .children([

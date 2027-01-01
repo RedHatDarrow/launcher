@@ -6,6 +6,8 @@ mod easing;
 mod geometry;
 mod instance;
 mod scene;
+mod screen;
+mod state;
 mod types;
 mod ui;
 
@@ -18,7 +20,7 @@ use rune::{
     WindowSpec, col, el,
 };
 
-use animation::AnimationClock;
+use animation::{AnimationClock, AnimationProgress};
 use config::AppConfig;
 use geometry::OverlayGeometry;
 use types::Size;
@@ -50,6 +52,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         AppConfig::defaults()
     });
 
+    // SPEC 11.7 (XDG Base Directory, `XDG_STATE_HOME`): the layout and theme of
+    // the previous session override the static configuration for this session.
+    // A missing, invalid or foreign state file is ignored and the configuration
+    // is used unchanged.
+    let config = match state::UiState::load() {
+        Some(session) => state::apply_session(config, &session),
+        None => config,
+    };
+
     let force_window = std::env::args().any(|arg| arg == "--windowed");
     if force_window || config.backend.mode == "window" {
         run_windowed(config);
@@ -78,20 +89,84 @@ pub struct State {
     /// Last laid-out surface size, captured by the root's layout handler. The
     /// configured window size seeds it until the first layout runs.
     pub surface: (f32, f32),
+    /// Active theme name ("day" or "night"). Toggled at runtime by the Settings
+    /// layout's theme button; the config is re-loaded with the new theme overlay.
+    pub theme: String,
+    /// Last presentation layout the user opened (`icons`, `cards` or `list`),
+    /// persisted to the session state so the next session reopens it (SPEC 11.7).
+    /// Settings is deliberately excluded: it is not a presentation layout, so it
+    /// never counts as "the last layout used". `None` until one is opened, in
+    /// which case the configuration's `default_view` stays in effect.
+    last_presentation_layout: Option<&'static str>,
+    /// The primary output's name (e.g. "HDMI-A-1"), captured from Rune's display
+    /// list at startup. Used to pick the matching DRM connector when reading the
+    /// monitor's EDID physical size (window-manager independent; see src/screen.rs).
+    pub output_name: Option<String>,
 }
 
 impl State {
-    fn new(config: AppConfig, seed_surface: (f32, f32)) -> Self {
+    fn new(config: AppConfig, seed_surface: (f32, f32), output_name: Option<String>) -> Self {
         let view_mode = ViewMode::from_name(&config.ui.default_view);
         // Focus the search field on open so typing goes straight to it (no click needed).
         let mut query = TextEdit::new("");
         query.focused = true;
+        let theme = config.theme.clone();
+        // Seed the persisted layout from the startup layout, but only when it is a
+        // presentation layout: Settings never counts as "the last layout used".
+        let last_presentation_layout = if view_mode.is_presentation_layout() {
+            Some(view_mode.name())
+        } else {
+            None
+        };
         Self {
             config,
             query,
             view_mode,
             clock: AnimationClock::start(),
             surface: seed_surface,
+            theme,
+            last_presentation_layout,
+            output_name,
+        }
+    }
+
+    /// Toggle between "day" and "night" themes. Re-loads the config file with
+    /// the opposite theme overlay and swaps the live config, so every color and
+    /// opacity in the UI updates immediately. The choice is persisted to the
+    /// session state (SPEC 11.7) so the next session opens with it.
+    pub fn toggle_theme(&mut self) {
+        let next = if self.theme == "night" { "day" } else { "night" };
+        match AppConfig::reload_with_theme(next) {
+            Ok(config) => {
+                self.config = config;
+                self.theme = next.to_owned();
+                self.persist_session();
+            }
+            Err(error) => {
+                eprintln!("Ali Glass: theme switch to '{next}' failed: {error}");
+            }
+        }
+    }
+
+    /// Switch the presentation layout and persist the choice (SPEC 11.7). Only
+    /// presentation layouts update the persisted "last layout"; opening Settings
+    /// leaves the previous presentation layout recorded.
+    pub fn set_view_mode(&mut self, mode: ViewMode) {
+        self.view_mode = mode;
+        if mode.is_presentation_layout() {
+            self.last_presentation_layout = Some(mode.name());
+        }
+        self.persist_session();
+    }
+
+    /// Persist the session state (last presentation layout + theme) to
+    /// `$XDG_STATE_HOME` (SPEC 11.7). Called only on user-driven changes — never
+    /// per frame. Failures are diagnosed, never fatal: the launcher keeps working
+    /// from the configuration when the state file cannot be written.
+    fn persist_session(&self) {
+        let snapshot = state::UiState::new(self.last_presentation_layout, &self.theme);
+        if let Err(error) = snapshot.save() {
+            eprintln!("Ali Glass: could not persist session state: {error}");
         }
     }
 }
@@ -118,7 +193,7 @@ fn run_overlay(config: AppConfig) -> Result<(), Box<dyn Error>> {
     // `try_run_windows_with` (instead of `run_windows`) returns the startup error
     // instead of exiting the process, so `main` can fall back to a normal window
     // when layer-shell is unavailable.
-    rune::try_run_windows_with(rune::RunOptions::default(), move |_displays| {
+    rune::try_run_windows_with(rune::RunOptions::default(), move |displays| {
         let seed = (
             config.window_fallback.initial_width as f32,
             config.window_fallback.initial_height as f32,
@@ -166,7 +241,14 @@ fn run_overlay(config: AppConfig) -> Result<(), Box<dyn Error>> {
         overlay.poll = Some(poll);
         overlay.setup = Some(setup);
 
-        let state = State::new(config, seed);
+        // The primary output's name picks the matching DRM connector for the EDID
+        // physical size (window-manager independent; see src/screen.rs).
+        let output_name = displays
+            .iter()
+            .find(|d| d.primary)
+            .or_else(|| displays.first())
+            .and_then(|d| d.name.clone());
+        let state = State::new(config, seed, output_name);
         let handle = host.overlay(overlay, state);
         handle.show();
         // A layer-shell overlay does not take keyboard focus on its own. Grab it as soon
@@ -189,8 +271,13 @@ fn run_windowed(config: AppConfig) {
         config.window_fallback.initial_height as f32,
     );
     let resizable = config.window_fallback.resizable;
-    rune::run_windows(move |_displays| {
-        let state = State::new(config, size);
+    rune::run_windows(move |displays| {
+        let output_name = displays
+            .iter()
+            .find(|d| d.primary)
+            .or_else(|| displays.first())
+            .and_then(|d| d.name.clone());
+        let state = State::new(config, size, output_name);
         let app = spec("Ali Glass", size).with_state(state);
         let options = WindowOptions::default().resizable(resizable);
         let window: AnyWindowSpec = WindowSpec::from_app("ali-glass", app).options(options).into();
@@ -304,7 +391,7 @@ fn handle_chord(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if let Some(mode) = layout_chord(event) {
-        state.view_mode = mode;
+        state.set_view_mode(mode);
         return true;
     }
     false
@@ -368,6 +455,26 @@ fn sheet(state: &State, geometry: OverlayGeometry) -> El {
     let layout = &state.config.layout;
     let sheet_config = &state.config.sheet;
 
+    // The Settings grid decides its column count from the *settled* content width
+    // (the sheet's final size), so the layout never reflows while the entrance
+    // animation scales the sheet. The minimum card width comes from the kernel
+    // EDID (window-manager independent; see src/screen.rs); when the kernel
+    // reports no usable physical size the threshold becomes
+    // `min_card_width_fallback_fraction` of the screen width (SPEC 7.2).
+    let settled = OverlayGeometry::calculate(
+        Size::new(state.surface.0, state.surface.1),
+        AnimationProgress { backdrop: 1.0, sheet_started: true, sheet: 1.0, sheet_position: 1.0 },
+        layout,
+        &state.config.animation,
+    );
+    let settled_content_width = settled.width * (1.0 - layout.padding_left - layout.padding_right);
+    let min_card_px = screen::settings_min_width_px(
+        state.config.ui.settings.min_card_width_inches,
+        state.surface.0,
+        state.config.ui.settings.min_card_width_fallback_fraction,
+        state.output_name.as_deref(),
+    );
+
     // ContentLayer fills the whole sheet (BorderBox is Rune's default, so the padding below is
     // subtracted from these full extents). With the configured 10% padding per side this yields
     // the SPEC's ~80% content area; HeaderLayer keeps its natural height and PresentationLayer
@@ -382,7 +489,7 @@ fn sheet(state: &State, geometry: OverlayGeometry) -> El {
         .pr(geometry.width * layout.padding_right)
         .gap(state.config.ui.section_spacing)
         .child(app_header(state, 1.0))
-        .child(app_presentation(state, 1.0).grow(1.0));
+        .child(app_presentation(state, 1.0, settled_content_width, min_card_px).grow(1.0));
 
     let mut sheet_el = el()
         .absolute(geometry.left, geometry.top)
