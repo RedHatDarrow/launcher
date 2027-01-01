@@ -1,0 +1,155 @@
+# =============================================================================
+# Estados capturáveis pelo scripts/capture_states.py (validação visual, SPEC 16.5).
+#
+# Formato: TOML — comentários nativos, parsing pela stdlib do Python
+# (tomllib) e o mesmo formato que o projeto já usa em config/ e state.toml.
+#
+# COMO ADICIONAR UM ESTADO:
+#   1. Crie um bloco [states."nn_nome"] abaixo; o nome do bloco é o nome do
+#      arquivo de screenshot em .screenshots/<nn_nome>.png.
+#   2. A ordem dos blocos aqui é a ordem de --list e de captura.
+#   3. Rode `python3 scripts/capture_states.py --dry-run` para conferir o plano.
+#
+# CAMPOS DE CADA ESTADO (somente `theme` e `grid` são obrigatórios):
+#   view         "icons" | "cards" | "list" | ""  — layout de apresentação
+#                aberto no estado. "" (vazio) = Settings: não grava
+#                last_view_mode e o estado é aberto pelo clique na engrenagem
+#                do seletor de modo (Settings nunca vale como último layout,
+#                SPEC 3.22).
+#   theme        "day" | "night" — tema ativo na sessão (state.toml).
+#   grid         "scroll" | "pages" — estilo de grade de ícones (state.toml).
+#   type         texto digitado na barra de pesquisa; pode referenciar um
+#                valor nomeado de [values] com "$nome" (ex.: "$filter").
+#   hover_tile   true — move o ponteiro para o centro da grade (realce hover).
+#   dots_hover   true — passa o ponteiro sobre o 1º ponto do indicador.
+#   dot          índice (0-based) da página selecionada clicando no ponto
+#                do indicador (modo pages).
+#   tooltip      true — passa o ponteiro sobre a engrenagem do seletor de
+#                modo (balão/dica do layout).
+#   override     lista de [seção, chave, valor] aplicada ao config.toml do
+#                sandbox antes de lançar o app, ex.:
+#                [["ui.settings", "min_card_width_inches", 30.0]].
+#
+# [values]: literais compartilhados entre estados; referenciados com "$nome".
+# =============================================================================
+
+[values]
+long_text = "texto muito longo para exceder a largura da barra de busca continua sem espacos"
+no_match  = "xyzyqwvzk"
+filter    = "ma"   # casa apps de demonstração (Mail etc.)
+
+[states."01_icons_day"]          # layouts por tema
+view = "icons"
+theme = "day"
+grid = "scroll"
+
+[states."02_cards_day"]
+view = "cards"
+theme = "day"
+grid = "scroll"
+
+[states."03_list_day"]
+view = "list"
+theme = "day"
+grid = "scroll"
+
+[states."04_icons_night"]
+view = "icons"
+theme = "night"
+grid = "scroll"
+
+[states."05_cards_night"]
+view = "cards"
+theme = "night"
+grid = "scroll"
+
+[states."06_list_night"]
+view = "list"
+theme = "night"
+grid = "scroll"
+
+[states."07_settings_day"]       # view "" = Settings: abre pelo clique na engrenagem
+view = ""
+theme = "day"
+grid = "scroll"
+
+[states."08_settings_night"]
+view = ""
+theme = "night"
+grid = "scroll"
+
+[states."09_search_filtered"]    # pesquisa
+view = "icons"
+theme = "day"
+grid = "scroll"
+type = "$filter"
+
+[states."10_search_empty"]
+view = "icons"
+theme = "day"
+grid = "scroll"
+type = "$no_match"
+
+[states."11_search_longtext"]
+view = "icons"
+theme = "day"
+grid = "scroll"
+type = "$long_text"
+
+[states."12_icons_pages_p1"]     # paginação (modo pages)
+view = "icons"
+theme = "day"
+grid = "pages"
+
+[states."13_icons_pages_p2"]
+view = "icons"
+theme = "day"
+grid = "pages"
+dot = 1
+
+[states."14_icons_pages_p3"]
+view = "icons"
+theme = "day"
+grid = "pages"
+dot = 2
+
+[states."15_hover_tile"]         # interações de ponteiro
+view = "icons"
+theme = "day"
+grid = "scroll"
+hover_tile = true
+
+[states."16_mode_tooltip"]
+view = "icons"
+theme = "day"
+grid = "scroll"
+tooltip = true
+
+[states."17_settings_one_column"]
+# Mínimo físico grande (30in) colapsa p/ 1 coluna mesmo com EDID; o fallback
+# cobre hosts sem EDID (SPEC 7.2).
+view = ""
+theme = "day"
+grid = "scroll"
+override = [
+  ["ui.settings", "min_card_width_inches", 30.0],
+  ["ui.settings", "min_card_width_fallback_fraction", 0.6],
+]
+
+[states."18_search_cards"]       # pesquisa nos demais layouts
+view = "cards"
+theme = "day"
+grid = "scroll"
+type = "$filter"
+
+[states."19_search_list"]
+view = "list"
+theme = "day"
+grid = "scroll"
+type = "$filter"
+
+[states."20_dots_hover"]
+view = "icons"
+theme = "day"
+grid = "pages"
+dots_hover = true

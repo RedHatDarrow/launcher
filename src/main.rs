@@ -5,6 +5,7 @@ mod config;
 mod easing;
 mod geometry;
 mod instance;
+mod layers;
 mod scene;
 mod screen;
 mod state;
@@ -16,15 +17,24 @@ use std::sync::OnceLock;
 
 use rune::{
     AnyWindowSpec, App, AppHandle, AppSpec, Cx, DisplayTarget, El, Key, KeyEvent, KeyPolicy,
-    OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, TextEdit, Tx, WindowOptions,
-    WindowSpec, col, el,
+    OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, PointerButton, PointerEvent,
+    TextEdit, Tx, WindowOptions, WindowSpec, col, el,
 };
 
 use animation::{AnimationClock, AnimationProgress};
 use config::AppConfig;
 use geometry::OverlayGeometry;
 use types::Size;
-use ui::{ViewMode, app_header, app_presentation};
+use ui::{ViewMode, app_header, app_presentation, ref_scale, LINE_FACTOR, SEARCH_KEY};
+
+/// Temporary diagnostic hook (enabled with `ALI_DBG=1`): prints which press/wheel
+/// handler fired and the pointer coordinates Rune reports, so the hit-test space
+/// (surface points vs global pixels) can be verified against a live compositor.
+pub fn dbg_evt(what: &str) {
+    if std::env::var_os("ALI_DBG").is_some() {
+        eprintln!("[dbg-evt] {what}");
+    }
+}
 
 /// The host app's handle. The overlay's own `Tx::quit` does not terminate a
 /// windowless host app, so the overlay's key handler and single-instance IPC
@@ -92,6 +102,16 @@ pub struct State {
     /// Active theme name ("day" or "night"). Toggled at runtime by the Settings
     /// layout's theme button; the config is re-loaded with the new theme overlay.
     pub theme: String,
+    /// Current page of the icon grid when it uses the paged Launchpad
+    /// distribution (SPEC 7.2). Reset to 0 whenever the grid mode or layout
+    /// changes. Only meaningful while `config.ui.icons.grid_mode == "pages"`.
+    pub icons_page: usize,
+    /// Measured height of the HeaderLayer (title + subtitle + search), captured
+    /// by a layout handler. Used to compute the vertical space left for the
+    /// PresentationLayer so the paged icon grid and its page indicator fit
+    /// inside the sheet instead of overflowing it (SPEC 7.2). 0 until the first
+    /// layout runs, in which case a font-based estimate seeds it.
+    pub header_height: f32,
     /// Last presentation layout the user opened (`icons`, `cards` or `list`),
     /// persisted to the session state so the next session reopens it (SPEC 11.7).
     /// Settings is deliberately excluded: it is not a presentation layout, so it
@@ -102,6 +122,14 @@ pub struct State {
     /// list at startup. Used to pick the matching DRM connector when reading the
     /// monitor's EDID physical size (window-manager independent; see src/screen.rs).
     pub output_name: Option<String>,
+    /// Whether the pointer is over the page-indicator dots. While true the dots
+    /// sit inside the LaunchOS glass capsule (SPEC 7.2, UI-04).
+    pub dots_hovered: bool,
+    /// Set by the window-wide press observer whenever a mouse button is pressed
+    /// anywhere on the surface (SPEC 7.6). The focus request itself is issued from
+    /// `poll`, i.e. after the press's own handlers ran, so a button that focuses
+    /// itself cannot steal focus back from the search field afterwards.
+    pub refocus_search: bool,
 }
 
 impl State {
@@ -125,17 +153,27 @@ impl State {
             clock: AnimationClock::start(),
             surface: seed_surface,
             theme,
+            icons_page: 0,
+            header_height: 0.0,
             last_presentation_layout,
             output_name,
+            dots_hovered: false,
+            refocus_search: false,
         }
     }
 
-    /// Toggle between "day" and "night" themes. Re-loads the config file with
-    /// the opposite theme overlay and swaps the live config, so every color and
-    /// opacity in the UI updates immediately. The choice is persisted to the
-    /// session state (SPEC 11.7) so the next session opens with it.
+    /// Toggle between "day" and "night" themes. The choice is recorded in the
+    /// current-session configuration layer (SPEC 11.6), so it takes precedence
+    /// over the user config and is marked as modified in the Settings layout.
+    /// The config is re-loaded with the new theme overlay and the live config is
+    /// swapped, so every color and opacity in the UI updates immediately.
     pub fn toggle_theme(&mut self) {
         let next = if self.theme == "night" { "day" } else { "night" };
+        if let Err(error) =
+            self.config.record_current(config::KEY_THEME, toml::Value::String(next.to_owned()))
+        {
+            eprintln!("Ali Glass: could not record theme change: {error}");
+        }
         match AppConfig::reload_with_theme(next) {
             Ok(config) => {
                 self.config = config;
@@ -148,28 +186,121 @@ impl State {
         }
     }
 
+    /// Switch the icon grid between the continuous scroll distribution and the
+    /// paged Launchpad distribution (SPEC 7.2). The page index resets because the
+    /// number of pages changes with the distribution. The choice is persisted to
+    /// the session state (SPEC 11.7) so the next session reopens with the same
+    /// grid style.
+    pub fn toggle_grid_mode(&mut self) {
+        let next = if self.config.ui.icons.grid_mode == "pages" {
+            "scroll"
+        } else {
+            "pages"
+        };
+        if let Err(error) = self.config.record_current(
+            config::KEY_GRID_MODE,
+            toml::Value::String(next.to_owned()),
+        ) {
+            eprintln!("Ali Glass: could not record grid mode change: {error}");
+        }
+        self.config.ui.icons.grid_mode = next.to_owned();
+        self.icons_page = 0;
+        self.persist_session();
+    }
+
     /// Switch the presentation layout and persist the choice (SPEC 11.7). Only
     /// presentation layouts update the persisted "last layout"; opening Settings
     /// leaves the previous presentation layout recorded.
     pub fn set_view_mode(&mut self, mode: ViewMode) {
         self.view_mode = mode;
+        self.icons_page = 0;
         if mode.is_presentation_layout() {
             self.last_presentation_layout = Some(mode.name());
         }
         self.persist_session();
     }
 
-    /// Persist the session state (last presentation layout + theme) to
-    /// `$XDG_STATE_HOME` (SPEC 11.7). Called only on user-driven changes — never
-    /// per frame. Failures are diagnosed, never fatal: the launcher keeps working
-    /// from the configuration when the state file cannot be written.
+    /// Cycle the icon size of one layout through the standard icon resolutions
+    /// (SPEC 7.2): the Settings layout exposes one such card per layout. The
+    /// grid re-aligns proportionally to the new size (LaunchOS ratios), and the
+    /// choice is persisted to the session state (SPEC 11.7).
+    pub fn cycle_icon_size(&mut self, mode: ViewMode) {
+        let current = match mode {
+            ViewMode::Icons => self.config.ui.icons.icon_size,
+            ViewMode::Cards => self.config.ui.cards.icon_size,
+            ViewMode::List => self.config.ui.list.icon_size,
+            ViewMode::Settings => self.config.ui.settings.icon_size,
+        };
+        // Auto (0) jumps to the first concrete preset; from a preset the cycle
+        // climbs and wraps back to Auto.
+        let next = if current <= 0.5 {
+            128.0
+        } else {
+            ICON_SIZE_PRESETS
+                .iter()
+                .copied()
+                .find(|preset| *preset > current + 0.5)
+                .unwrap_or(0.0)
+        };
+        match mode {
+            ViewMode::Icons => self.config.ui.icons.icon_size = next,
+            ViewMode::Cards => self.config.ui.cards.icon_size = next,
+            ViewMode::List => self.config.ui.list.icon_size = next,
+            ViewMode::Settings => self.config.ui.settings.icon_size = next,
+        }
+        if let Err(error) = self.config.record_current(
+            config::icon_size_key(mode.name()),
+            toml::Value::Float(f64::from(next)),
+        ) {
+            eprintln!("Ali Glass: could not record icon size change: {error}");
+        }
+        self.persist_session();
+    }
+
+    /// Persist a Settings-layout option into the user configuration (SPEC 11.6,
+    /// the pencil action next to a modified option): the current-session value
+    /// becomes the user's default and the temporary override is removed, so the
+    /// modified marker disappears and the choice survives as the user's own.
+    pub fn persist_setting_to_user(&mut self, key: &'static [&'static str]) {
+        if let Err(error) = self.config.save_setting_to_user(key) {
+            eprintln!("Ali Glass: could not save setting to user config: {error}");
+            return;
+        }
+        // Reload so the option is no longer marked as modified and the user
+        // config's value is now the effective one.
+        match AppConfig::reload_with_theme(&self.theme.clone()) {
+            Ok(config) => self.config = config,
+            Err(error) => eprintln!("Ali Glass: could not reload config after saving: {error}"),
+        }
+    }
+
+    /// Persist the session state (last presentation layout + theme + icon grid
+    /// style) to `$XDG_STATE_HOME` (SPEC 11.7). Called only on user-driven
+    /// changes — never per frame. Failures are diagnosed, never fatal: the
+    /// launcher keeps working from the configuration when the state file cannot
+    /// be written.
     fn persist_session(&self) {
-        let snapshot = state::UiState::new(self.last_presentation_layout, &self.theme);
+        let snapshot = state::UiState::new(
+            self.last_presentation_layout,
+            &self.theme,
+            &self.config.ui.icons.grid_mode,
+            state::IconSizes {
+                icons: Some(self.config.ui.icons.icon_size as u32),
+                cards: Some(self.config.ui.cards.icon_size as u32),
+                list: Some(self.config.ui.list.icon_size as u32),
+                settings: Some(self.config.ui.settings.icon_size as u32),
+            },
+        );
         if let Err(error) = snapshot.save() {
             eprintln!("Ali Glass: could not persist session state: {error}");
         }
     }
 }
+
+/// Standard icon resolutions offered by the Settings layout's icon-size cards
+/// (SPEC 7.2): icon assets ship at predefined sizes, so the cycle steps through
+/// the usual ones instead of arbitrary values.
+pub const ICON_SIZE_PRESETS: [f32; 7] = [64.0, 96.0, 128.0, 160.0, 192.0, 224.0, 256.0];
 
 fn spec(title: &'static str, size: (f32, f32)) -> AppSpec<State> {
     AppSpec {
@@ -328,6 +459,14 @@ fn poll(state: &mut State, _now: f64, tx: &mut Tx) -> bool {
         return true;
     }
 
+    // SPEC 7.6: any mouse press anywhere on the surface returns keyboard focus to
+    // the search field. The observer only raises `refocus_search`; the request is
+    // made here — after the press's own handlers — so a focused control (a button,
+    // a scrolled list) never keeps focus after being clicked.
+    if std::mem::take(&mut state.refocus_search) && needs_search_focus(tx) {
+        tx.focus(SEARCH_KEY, false);
+    }
+
     state.clock.advance(std::time::Instant::now());
     // Keep the event loop turning while the launcher is shown. Rune releases an
     // exclusive layer-shell keyboard grab after ~2 s with no event-loop turn, and
@@ -335,6 +474,13 @@ fn poll(state: &mut State, _now: f64, tx: &mut Tx) -> bool {
     // so the loop must stay alive to keep the grab and notice the toggle.
     tx.request_poll();
     true
+}
+
+/// Whether keyboard focus should be moved to the search field. Pure decision used
+/// by `poll` (SPEC 7.6): focus only when it is not already inside the field, so a
+/// press on the field itself does not re-request focus on every frame.
+fn needs_search_focus(tx: &Tx) -> bool {
+    !tx.focus_within(SEARCH_KEY)
 }
 
 /// True when the key is one of the launcher's close chords: Escape (when enabled),
@@ -407,6 +553,8 @@ fn setup(_state: &mut State, waker: rune::Waker) {
     instance::register_waker(waker);
 }
 
+
+
 fn view(state: &State, _cx: &mut Cx<State>) -> El {
     let progress = state.clock.progress(&state.config.animation);
     let geometry = OverlayGeometry::calculate(
@@ -426,10 +574,24 @@ fn view(state: &State, _cx: &mut Cx<State>) -> El {
         // this handler; clicks inside the sheet stop at the sheet's own absorber
         // (see `sheet`) and never bubble up here.
         .on_press(|s: &mut State, tx: &mut Tx| {
+            dbg_evt("backdrop");
             if s.config.launcher.close_on_backdrop_click {
                 quit_app(tx);
             }
         })
+        // Window-wide press observer (SPEC 7.6): observers run before the press's
+        // own handlers and fire for any pointer button over the surface, so this is
+        // what makes "any clicked point/surface/object/button" return focus to the
+        // search field. The actual focus request is deferred to `poll`.
+        .on_any_press(
+            |s: &mut State, _button: PointerButton, event: PointerEvent, _tx: &mut Tx| {
+                dbg_evt(&format!(
+                    "any-press x={:.0} y={:.0} wx={:.0} wy={:.0} w={:.0} h={:.0}",
+                    event.x, event.y, event.window_x, event.window_y, event.w, event.h
+                ));
+                s.refocus_search = true;
+            },
+        )
         // Capture-phase key preview: runs from the root down to the focused element BEFORE
         // the focused search field's own text-editing handling, so Escape closes the launcher
         // on the first press even while the search field is focused (instead of first blurring
@@ -468,6 +630,38 @@ fn sheet(state: &State, geometry: OverlayGeometry) -> El {
         &state.config.animation,
     );
     let settled_content_width = settled.width * (1.0 - layout.padding_left - layout.padding_right);
+    // Vertical budget for the PresentationLayer: the settled sheet's content
+    // height minus the HeaderLayer (title + subtitle + search) and the derived
+    // gap between header and presentation. The header height is measured once
+    // (it never changes with content); until the first layout runs, a
+    // conservative font-based estimate seeds it so the paged grid is sized
+    // sensibly on the opening frame. The paged icon grid fits its icons into
+    // this budget so the page indicator stays visible and nothing overflows the
+    // sheet (SPEC 7.2).
+    let ui = &state.config.ui;
+    // SPEC 7.6: the space between the search bar and the presentation objects is
+    // half of the space between the search bar and the sheet's top edge. The
+    // pill sits vertically centred inside the single header row, so the space
+    // above it is the sheet's top padding plus the row's slack above the pill.
+    // Both terms come from the settled geometry so the gap stays stable while
+    // the entrance animation scales the sheet.
+    let pill_height = ui.search.font_size * LINE_FACTOR
+        + 2.0 * ui.search.padding_vertical
+        + 2.0 * ui.search.border_width;
+    let heading_block =
+        (ui.heading_title_size + ui.heading_subtitle_size) * LINE_FACTOR + ui.heading_text_spacing;
+    let header_height = if state.header_height > 0.5 {
+        state.header_height
+    } else {
+        heading_block.max(pill_height)
+    };
+    let settled_content_height =
+        settled.height * (1.0 - layout.padding_top - layout.padding_bottom);
+    let space_above_search =
+        settled.height * layout.padding_top + ((header_height - pill_height) / 2.0).max(0.0);
+    let presentation_gap = space_above_search / 2.0;
+    let presentation_height =
+        (settled_content_height - header_height - presentation_gap).max(0.0);
     let min_card_px = screen::settings_min_width_px(
         state.config.ui.settings.min_card_width_inches,
         state.surface.0,
@@ -480,6 +674,14 @@ fn sheet(state: &State, geometry: OverlayGeometry) -> El {
     // the SPEC's ~80% content area; HeaderLayer keeps its natural height and PresentationLayer
     // takes the remaining space via grow, so the internal layers occupy the sheet's content area
     // instead of hugging their content.
+    let header = app_header(state, 1.0, settled_content_width, ref_scale(state.surface.0))
+        .on_layout_tx(|s: &mut State, rect: [f32; 4], _tx: &mut Tx| {
+            let h = rect[3];
+            if h > 0.5 && (h - s.header_height).abs() > 0.5 {
+                s.header_height = h;
+            }
+        });
+
     let content = col()
         .w_full()
         .h_full()
@@ -487,9 +689,19 @@ fn sheet(state: &State, geometry: OverlayGeometry) -> El {
         .pb(geometry.height * layout.padding_bottom)
         .pl(geometry.width * layout.padding_left)
         .pr(geometry.width * layout.padding_right)
-        .gap(state.config.ui.section_spacing)
-        .child(app_header(state, 1.0))
-        .child(app_presentation(state, 1.0, settled_content_width, min_card_px).grow(1.0));
+        .gap(presentation_gap)
+        .child(header)
+        .child(
+            app_presentation(
+                state,
+                1.0,
+                settled_content_width,
+                min_card_px,
+                presentation_height,
+                ref_scale(state.surface.0),
+            )
+            .grow(1.0),
+        );
 
     let mut sheet_el = el()
         .absolute(geometry.left, geometry.top)
@@ -502,7 +714,9 @@ fn sheet(state: &State, geometry: OverlayGeometry) -> El {
         // backdrop-close handler (SPEC 4.12, item 4: the sheet receives events
         // on its surface outside interactive descendants). Interactive children
         // keep their own handlers, which hit-test before this absorber.
-        .on_press(|_s: &mut State| {});
+        .on_press(|_s: &mut State| {
+            dbg_evt("absorber");
+        });
 
     if sheet_config.shadow.enabled {
         // sheet_shadow_extents returns the (side, top, bottom) pixel extents the
@@ -533,6 +747,16 @@ mod tests {
 
     fn event(key: Key, mods: Mods) -> KeyEvent {
         KeyEvent { key, mods }
+    }
+
+    /// SPEC 7.6: the search field is the launcher's single typing target, so its
+    /// focus key is stable and resolvable by `Tx::focus` / `Tx::focus_within` — an
+    /// unkeyed or `/`-bearing key would break the "any click returns focus" policy.
+    #[test]
+    fn search_field_focus_key_is_stable_and_unique() {
+        assert_eq!(SEARCH_KEY, "ali-glass-search");
+        assert!(!SEARCH_KEY.contains('#'));
+        assert!(!SEARCH_KEY.contains('/'));
     }
 
     #[test]

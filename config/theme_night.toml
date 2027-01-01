@@ -3,11 +3,12 @@
 # (tamanhos, espaçamentos, colunas, raios, rótulos) vivem em config.toml.
 # Este arquivo é mesclado sobre config.toml quando `theme = "night"`.
 # Vidro escuro translúcido com texto claro; superfícies e bordas sutis.
+# Scrim preto ~30% (LaunchOS UI-01).
 # O blur e a vibrancy são aplicados pelo compositor, não por este TOML.
 
 [background]
 color = "#000000"
-opacity = 0.01
+opacity = 0.30
 
 [sheet]
 color = "#1E2126"

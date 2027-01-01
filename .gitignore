@@ -53,3 +53,6 @@ home_config
 
 # Local cargo home with the pinned rune git dependency (build infra, not source)
 .cargo-home/
+/scripts/__pycache__
+/assets/prints
+/.screenshots

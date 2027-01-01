@@ -32,7 +32,8 @@ use crate::config::AppConfig;
 const HEADER: &str = "\
 # Ali Glass — estado da interface da sessão anterior.
 # Gerado automaticamente pelo lançador; valores inválidos são ignorados na carga.
-# Schema: schema_version + [interface] { last_view_mode, active_theme }.
+# Schema: schema_version + [interface] { last_view_mode, active_theme, grid_mode,
+#         icon_sizes { icons, cards, list, settings } }.
 ";
 
 /// The persisted session state. `schema_version` guards the structure; new
@@ -66,20 +67,52 @@ pub struct InterfaceState {
     /// Theme active in the last session: `day` or `night`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_theme: Option<String>,
+    /// Icon grid style in the last session: `scroll` (continuous scroll) or
+    /// `pages` (paged Launchpad distribution). Persisted so the chosen
+    /// distribution survives re-execution (SPEC 7.2 / 11.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid_mode: Option<String>,
+    /// Per-layout icon sizes (px) chosen in the Settings layout (SPEC 7.2 /
+    /// 11.7). Each key is optional: an absent entry keeps the configured size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_sizes: Option<IconSizes>,
+}
+
+/// Per-layout icon size overrides (logical pixels), as chosen through the
+/// Settings layout's icon-size cards. Every entry is optional so a state file
+/// written by an earlier build (without this table) stays valid.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IconSizes {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icons: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cards: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<u32>,
 }
 
 impl UiState {
-    /// Build a state snapshot from the last presentation layout (if any) and
-    /// the theme name. The layout is `None` when no presentation layout has
-    /// been opened — Settings never counts as the last layout used (SPEC
-    /// 11.7), so the key is simply omitted and the configuration default
-    /// stays in effect for the next session.
-    pub fn new(last_presentation_layout: Option<&str>, theme: &str) -> Self {
+    /// Build a state snapshot from the last presentation layout (if any), the
+    /// theme name and the icon grid style. The layout is `None` when no
+    /// presentation layout has been opened — Settings never counts as the last
+    /// layout used (SPEC 11.7), so the key is simply omitted and the
+    /// configuration default stays in effect for the next session.
+    pub fn new(
+        last_presentation_layout: Option<&str>,
+        theme: &str,
+        grid_mode: &str,
+        icon_sizes: IconSizes,
+    ) -> Self {
         Self {
             schema_version: 1,
             interface: InterfaceState {
                 last_view_mode: last_presentation_layout.map(str::to_owned),
                 active_theme: Some(theme.to_owned()),
+                grid_mode: Some(grid_mode.to_owned()),
+                icon_sizes: Some(icon_sizes),
             },
         }
     }
@@ -184,12 +217,28 @@ fn valid_theme(value: &str) -> bool {
     matches!(value, "day" | "night")
 }
 
+/// The icon grid style a session state selects, when it carries a valid one.
+fn valid_grid_mode(value: &str) -> bool {
+    matches!(value, "scroll" | "pages")
+}
+
+/// Bounds for a persisted icon size (SPEC 7.2): sane icon pixel sizes only.
+/// Anything outside the range (or missing) keeps the configured size.
+pub const ICON_SIZE_MIN: u32 = 32;
+pub const ICON_SIZE_MAX: u32 = 512;
+
+fn valid_icon_size(value: u32) -> bool {
+    (ICON_SIZE_MIN..=ICON_SIZE_MAX).contains(&value)
+}
+
 /// Apply a session state to a configuration loaded from disk (SPEC 11.7):
 ///
 /// - `active_theme` overrides the configured theme — the configuration is
 ///   re-loaded with the matching theme overlay, exactly like the runtime
 ///   theme toggle;
-/// - `last_view_mode` overrides `ui.default_view` for this session.
+/// - `last_view_mode` overrides `ui.default_view` for this session;
+/// - `grid_mode` overrides `ui.icons.grid_mode` for this session (the icon
+///   grid distribution the user chose last time, SPEC 7.2).
 ///
 /// Invalid or unknown values are ignored so a corrupted state file can never
 /// break startup; the configuration values remain in effect.
@@ -208,6 +257,25 @@ pub fn apply_session(config: AppConfig, session: &UiState) -> AppConfig {
     if let Some(mode) = session.interface.last_view_mode.as_deref() {
         if valid_view_mode(mode) {
             config.ui.default_view = mode.to_owned();
+        }
+    }
+    if let Some(grid_mode) = session.interface.grid_mode.as_deref() {
+        if valid_grid_mode(grid_mode) {
+            config.ui.icons.grid_mode = grid_mode.to_owned();
+        }
+    }
+    if let Some(sizes) = session.interface.icon_sizes.as_ref() {
+        if let Some(value) = sizes.icons.filter(|v| valid_icon_size(*v)) {
+            config.ui.icons.icon_size = value as f32;
+        }
+        if let Some(value) = sizes.cards.filter(|v| valid_icon_size(*v)) {
+            config.ui.cards.icon_size = value as f32;
+        }
+        if let Some(value) = sizes.list.filter(|v| valid_icon_size(*v)) {
+            config.ui.list.icon_size = value as f32;
+        }
+        if let Some(value) = sizes.settings.filter(|v| valid_icon_size(*v)) {
+            config.ui.settings.icon_size = value as f32;
         }
     }
     config
@@ -235,13 +303,14 @@ mod tests {
     #[test]
     fn roundtrip_save_and_load() {
         let dir = temp_dir("roundtrip");
-        let state = UiState::new(Some("cards"), "night");
+        let state = UiState::new(Some("cards"), "night", "pages", IconSizes::default());
         state.save_into(&dir).unwrap();
 
         let loaded = load_from(&dir.join("state.toml")).expect("saved state must load");
         assert_eq!(loaded.schema_version, 1);
         assert_eq!(loaded.interface.last_view_mode.as_deref(), Some("cards"));
         assert_eq!(loaded.interface.active_theme.as_deref(), Some("night"));
+        assert_eq!(loaded.interface.grid_mode.as_deref(), Some("pages"));
         // The atomic write leaves no temporary file behind.
         assert!(!dir.join("state.toml.tmp").exists());
         fs::remove_dir_all(&dir).ok();
@@ -282,7 +351,9 @@ mod tests {
     fn save_uses_private_directory_and_file() {
         use std::os::unix::fs::PermissionsExt;
         let dir = temp_dir("perms");
-        UiState::new(Some("icons"), "day").save_into(&dir).unwrap();
+        UiState::new(Some("icons"), "day", "scroll", IconSizes::default())
+            .save_into(&dir)
+            .unwrap();
 
         let dir_mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
         let file_mode =
@@ -304,6 +375,8 @@ mod tests {
             interface: InterfaceState {
                 last_view_mode: Some("cards".to_owned()),
                 active_theme: Some("bogus".to_owned()),
+                grid_mode: None,
+                icon_sizes: None,
             },
         };
         let applied = apply_session(config.clone(), &session);
@@ -316,10 +389,122 @@ mod tests {
             interface: InterfaceState {
                 last_view_mode: Some("carousel".to_owned()),
                 active_theme: None,
+                grid_mode: None,
+                icon_sizes: None,
             },
         };
         let applied = apply_session(config, &session);
         assert_eq!(applied.ui.default_view, "icons");
+    }
+
+    /// The icon grid style is a session choice (SPEC 7.2 / 11.7): a persisted
+    /// `pages`/`scroll` value overrides the configured distribution, an invalid
+    /// recorded value is ignored so the configuration stays in effect.
+    #[test]
+    fn grid_mode_roundtrips_and_invalid_values_are_ignored() {
+        let dir = temp_dir("grid-mode");
+        UiState::new(Some("icons"), "day", "pages", IconSizes::default())
+            .save_into(&dir)
+            .unwrap();
+        let loaded = load_from(&dir.join("state.toml")).expect("state must load");
+        assert_eq!(loaded.interface.grid_mode.as_deref(), Some("pages"));
+
+        let configured = AppConfig::defaults();
+        assert_eq!(configured.ui.icons.grid_mode, "scroll");
+        let applied = apply_session(configured.clone(), &loaded);
+        assert_eq!(applied.ui.icons.grid_mode, "pages");
+
+        // An invalid recorded grid mode leaves the configuration in effect.
+        let session = UiState {
+            schema_version: 1,
+            interface: InterfaceState {
+                last_view_mode: None,
+                active_theme: None,
+                grid_mode: Some("carousel".to_owned()),
+                icon_sizes: None,
+            },
+        };
+        let applied = apply_session(configured, &session);
+        assert_eq!(applied.ui.icons.grid_mode, "scroll");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A state file written by an older build without `grid_mode` still loads:
+    /// the missing key means "no session state for this choice" and the
+    /// configuration value remains (SPEC 11.7 schema rules).
+    #[test]
+    fn legacy_state_without_grid_mode_loads() {
+        let dir = temp_dir("legacy-grid");
+        fs::write(
+            dir.join("state.toml"),
+            "schema_version = 1\n\n[interface]\nlast_view_mode = \"cards\"\nactive_theme = \"night\"\n",
+        )
+        .unwrap();
+        let loaded = load_from(&dir.join("state.toml")).expect("legacy state must load");
+        assert_eq!(loaded.interface.last_view_mode.as_deref(), Some("cards"));
+        assert_eq!(loaded.interface.active_theme.as_deref(), Some("night"));
+        assert_eq!(loaded.interface.grid_mode, None);
+        // The configured grid mode survives a legacy state without the key.
+        // The session used here carries no theme override on purpose: a theme
+        // change routes through `reload_with_theme`, which resolves the real
+        // config layers of the machine running the tests and would make this
+        // assertion environment-dependent.
+        let mut configured = AppConfig::defaults();
+        configured.ui.icons.grid_mode = "pages".to_owned();
+        let session = UiState {
+            schema_version: 1,
+            interface: InterfaceState {
+                last_view_mode: Some("cards".to_owned()),
+                active_theme: None,
+                grid_mode: None,
+                icon_sizes: None,
+            },
+        };
+        let applied = apply_session(configured, &session);
+        assert_eq!(applied.ui.default_view, "cards");
+        assert_eq!(applied.ui.icons.grid_mode, "pages");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Per-layout icon sizes round-trip through the state file and override
+    /// the configuration on load; out-of-range or missing entries keep the
+    /// configured size (SPEC 7.2 / 11.7).
+    #[test]
+    fn icon_sizes_roundtrip_and_override_configuration() {
+        let dir = temp_dir("icon-sizes");
+        let sizes = IconSizes {
+            icons: Some(192),
+            cards: Some(128),
+            list: None,
+            settings: Some(64),
+        };
+        UiState::new(Some("icons"), "day", "scroll", sizes)
+            .save_into(&dir)
+            .unwrap();
+        let loaded = load_from(&dir.join("state.toml")).expect("state must load");
+        let applied = apply_session(AppConfig::defaults(), &loaded);
+        assert_eq!(applied.ui.icons.icon_size, 192.0);
+        assert_eq!(applied.ui.cards.icon_size, 128.0);
+        assert_eq!(applied.ui.settings.icon_size, 64.0);
+        // `list` was absent: the configured size stays in effect.
+        assert_eq!(applied.ui.list.icon_size, AppConfig::defaults().ui.list.icon_size);
+
+        // An out-of-range recorded size is ignored.
+        let session = UiState {
+            schema_version: 1,
+            interface: InterfaceState {
+                last_view_mode: None,
+                active_theme: None,
+                grid_mode: None,
+                icon_sizes: Some(IconSizes {
+                    icons: Some(5),
+                    ..Default::default()
+                }),
+            },
+        };
+        let applied = apply_session(AppConfig::defaults(), &session);
+        assert_eq!(applied.ui.icons.icon_size, AppConfig::defaults().ui.icons.icon_size);
+        fs::remove_dir_all(&dir).ok();
     }
 
     /// Settings never counts as the last layout used (SPEC 11.7): a state
@@ -331,7 +516,7 @@ mod tests {
 
         // Writing without a presentation layout omits `last_view_mode` and
         // keeps the theme choice; the configuration default stays in effect.
-        let state = UiState::new(None, "night");
+        let state = UiState::new(None, "night", "scroll", IconSizes::default());
         state.save_into(&dir).unwrap();
         let source = fs::read_to_string(dir.join("state.toml")).unwrap();
         // The header comment mentions the schema's key names, so check the

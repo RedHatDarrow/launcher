@@ -2,11 +2,11 @@
 # Sobreposição de TEMA apenas: cores e opacidades. As métricas de layout
 # (tamanhos, espaçamentos, colunas, raios, rótulos) vivem em config.toml.
 # Este arquivo é mesclado sobre config.toml quando `theme = "day"`.
-# Vidro cinza-claro quase opaco com backdrop preto praticamente transparente.
+# Vidro cinza-claro quase opaco sobre o scrim preto ~30% do LaunchOS (UI-01).
 
 [background]
 color = "#000000"
-opacity = 0.01
+opacity = 0.30
 
 [sheet]
 color = "#e4e7eC"

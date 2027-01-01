@@ -120,17 +120,13 @@ end_x_fraction = 0.88
 [ui]
 default_view = "icons" # "icons", "cards", "list" ou "settings"
 heading = "Applications"
-# Legado: o subtítulo da folha agora espelha o rótulo do layout ativo
-# (ui.mode_switch.label_*); a chave permanece aceita por compatibilidade.
-subtitle = "Your library, in one place" # DEPRECATED/ignored: the rendered subtitle mirrors the active layout's label from [ui.mode_switch]
-search_placeholder = "Search applications"
+search_placeholder = "Search Applications" # verbatim LaunchOS (UI-03)
 empty_state_text = "No applications found"
 empty_state_font_size = 16.0
 heading_title_size = 29.0
 heading_subtitle_size = 14.0
 heading_text_spacing = 5.0
 heading_content_spacing = 16.0
-section_spacing = 24.0
 
 [ui.search]
 font_size = 16.0
@@ -158,11 +154,23 @@ border_width = 1.0
 # INVERSÃO da cor do ícone (glifo na cor da folha em vez da cor primária).
 
 [ui.icons]
-columns = 6
+# LaunchOS-style grid distribution: a fixed grid of `columns` x `rows` cells.
+# `grid_mode` picks the overflow style — "scroll" (one scrollable grid) or
+# "pages" (fixed Launchpad-style pages with a page indicator; the mouse wheel
+# advances/retreats pages). The style chosen in the Settings layout is
+# persisted in the session state (`XDG_STATE_HOME/ali-glass/state.toml`) and
+# overrides this default on the next run. `max_grid_width` caps the grid width
+# (0 = auto: the grid fills the available content width). `icon_size` caps the
+# icon size (0 = auto: the grid derives its size from the available area
+# following the LaunchOS reference proportions, LAUNCHOS_UI_REFERENCE[_4K].md).
+columns = 7
+rows = 5
+grid_mode = "scroll"
+max_grid_width = 0.0
 column_spacing = 26.0
 row_spacing = 28.0
 tile_width = 98.0
-icon_size = 72.0
+icon_size = 0.0
 icon_corner_radius = 20.0
 icon_border_width = 1.0
 placeholder_glyph_size = 28.0
@@ -213,7 +221,6 @@ surface_corner_radius = 16.0
 # ser `min_card_width_fallback_fraction` da largura lógica da tela (0.10 = 10%).
 columns = 2
 column_spacing = 16.0
-card_width = 320.0 # DEPRECATED/ignored: a largura é derivada em runtime (metade do conteúdo disponível)
 min_card_width_inches = 3.0
 min_card_width_fallback_fraction = 0.10
 row_spacing = 8.0
