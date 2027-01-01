@@ -130,7 +130,7 @@ heading_content_spacing = 16.0
 
 [ui.search]
 font_size = 16.0
-padding_vertical = 14.0
+padding_vertical = 8.0
 padding_horizontal = 18.0
 corner_radius = 15.0
 border_width = 1.0

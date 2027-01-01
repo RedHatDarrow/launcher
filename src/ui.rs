@@ -631,7 +631,10 @@ fn search_field(state: &State, opacity: f32, pill_width: f32, scale: f32) -> El 
     let font_size = search_settings.font_size * scale;
     let padding_vertical = search_settings.padding_vertical * scale;
     let padding_horizontal = search_settings.padding_horizontal * scale;
-    let pill_radius = (font_size + padding_vertical * 2.0) / 2.0;
+    // The corner radius keeps the approved rounding (original proportions) and is
+    // intentionally independent of the (now slimmer) vertical padding, so only the
+    // bar's height changes — the rounded ends look exactly as before.
+    let pill_radius = (font_size + 14.0 * scale * 2.0) / 2.0;
 
     row()
         .items_center()
