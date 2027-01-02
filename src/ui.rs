@@ -269,14 +269,6 @@ fn fade(color: Color, opacity: f32) -> Color {
     color.alpha(color.a * opacity.clamp(0.0, 1.0))
 }
 
-/// Medium label font. LaunchOS grid labels are emphasized (~17-18px) while body
-/// text stays regular weight (400). Weight policy (SPEC 3.44): medium (500) is
-/// the emphasis weight used wherever bold would otherwise be used — no weight
-/// >= 700 exists anywhere in the interface.
-fn label_font(size: f32) -> TextStyle {
-    TextStyle::new(size, 500.0).family(Family::Named(UI_FONT))
-}
-
 /// Approximate number of label characters that fit in `available_width` at
 /// `font_size`. Uses a conservative average glyph width (~0.58em) so long names
 /// are truncated before they can wrap or overflow the fixed-width tile. Pure so
@@ -343,7 +335,10 @@ const MIN_PAGED_ICON: f32 = 24.0;
 /// 1920px reference frames): horizontal pitch ≈ 246.5px for a 102px icon
 /// (≈ 2.42×), vertical pitch ≈ 181px (≈ 1.77×), label = 3/16 × ícone.
 /// The grid re-aligns proportionally whenever the icon size changes.
-pub const PITCH_H_FACTOR: f32 = 2.42;
+/// The horizontal pitch is trimmed from the 2.42× reference to 2.39× so the
+/// default 8-column grid fits the usable width at the default icon size on a
+/// 4K sheet without the fit logic shrinking it back to 7 columns (SPEC 7.2).
+pub const PITCH_H_FACTOR: f32 = 2.39;
 pub const PITCH_V_FACTOR: f32 = 1.77;
 // Label size = 3/16 × icon size (SPEC 7.2). Every preset is a multiple of 16,
 // so the label is an exact integer at every size (6–48px; 24px at the default
@@ -356,17 +351,33 @@ pub const REFERENCE_LABEL_FONT: f32 = config::REFERENCE_ICON_SIZE * LABEL_FACTOR
 /// Legibility floor for the main label (tiny/auto icons).
 const MIN_LABEL_FONT: f32 = 10.0;
 
-/// SPEC 3.48/3.50: one typography rule for EVERY layout. Each layout renders
-/// its main label (app name in cards/list, setting title, icon-grid label) at
-/// the icons-grid reference size (`REFERENCE_LABEL_FONT` = 24px) **at its own
-/// default icon size** (`anchor`), so every layout reads the same size at rest
-/// and, whenever the icon size changes in Settings, the fonts scale exactly
-/// like the icons grid does (linear in the icon size, floor 10). The secondary
-/// text keeps the project's 2/3 subtitle proportion of the main label.
+/// SPEC 3.52: floor for the snapped subtitle (legibility, same spirit as the
+/// main label's floor — the degenerate tiny-icon case is the only one that
+/// reaches it).
+const MIN_SUBTITLE_FONT: f32 = 8.0;
+
+/// SPEC 3.53: the subtitle is ~3/4 of the main label (2/3 read too small next
+/// to the 24px title), **snapped to the nearest recommended integer font size**
+/// (the even ladder 8/10/12/14/16/18/20/22/24… — the MDN/Material scale
+/// extended proportionally, per the 3.47 research), so a subtitle is never a
+/// fractional size. Pure.
+fn subtitle_font_size(main: f32) -> f32 {
+    let ideal = main * 3.0 / 4.0;
+    ((ideal / 2.0).round() * 2.0).max(MIN_SUBTITLE_FONT)
+}
+
+/// SPEC 3.48/3.50/3.52: one typography rule for EVERY layout. Each layout
+/// renders its main label (app name in cards/list, setting title, icon-grid
+/// label) at the icons-grid reference size (`REFERENCE_LABEL_FONT` = 24px)
+/// **at its own default icon size** (`anchor`), so every layout reads the same
+/// size at rest and, whenever the icon size changes in Settings, the fonts
+/// scale exactly like the icons grid does (linear in the icon size, floor 10).
+/// The secondary text keeps the project's ~3/4 subtitle proportion of the main
+/// label, snapped to a recommended integer size (SPEC 3.53).
 fn proportional_font_sizes(icon_size: f32, anchor: f32) -> (f32, f32) {
     let anchor = if anchor > 0.0 { anchor } else { config::REFERENCE_ICON_SIZE };
     let main = (icon_size * REFERENCE_LABEL_FONT / anchor).max(MIN_LABEL_FONT);
-    (main, main * (2.0 / 3.0))
+    (main, subtitle_font_size(main))
 }
 
 /// Hover growth of an icon tile (UI-02: a subtle ~3–6% scale-up). Applied as a
@@ -555,6 +566,25 @@ pub fn search_pill_width(scale: f32, content_width: f32) -> f32 {
 
 fn txt(content: &str, size: f32, color: Color) -> El {
     text(content).font(font(size)).color(color)
+}
+
+/// The symbol painted inside an icon tile is exactly half the tile's height
+/// (SPEC 3.51). Pure so the proportion is unit-testable.
+pub const GLYPH_RATIO: f32 = 0.5;
+
+/// Symbol size for a tile of `icon_size`: 50% of the icon's total height.
+fn tile_glyph_size(icon_size: f32) -> f32 {
+    icon_size * GLYPH_RATIO
+}
+
+/// The centred symbol of an icon tile (SPEC 3.51). The glyph lives in a square
+/// that grows with it and stays centred inside the tile, so the symbol is
+/// perfectly centred on both axes at every icon size — the same rule the
+/// approved Settings gear uses. The symbol is regular weight (400), like the
+/// rest of the interface.
+fn tile_glyph(glyph: &str, icon_size: f32, color: Color) -> El {
+    let size = tile_glyph_size(icon_size);
+    col().size(size, size).center().children([txt(glyph, size, color)])
 }
 
 pub fn app_header(state: &State, opacity: f32, content_width: f32, scale: f32) -> El {
@@ -1049,11 +1079,7 @@ fn setting_card(
             tile_base.mix(Color::BLACK, 0.10),
         )
         .drop_shadow(0.0, 2.0, 6.0, tile_shadow(opacity))
-        .child(txt(
-            glyph.as_str(),
-            settings.glyph_size,
-            fade(Color::WHITE, opacity),
-        ));
+        .child(tile_glyph(glyph.as_str(), settings.icon_size, fade(Color::WHITE, opacity)));
 
     // SPEC 3.50: anchored on the icons-grid reference — at the Settings
     // default icon the title is the reference size; description and value chip
@@ -1207,11 +1233,6 @@ fn icons_view(
     } else {
         (apps, 1usize, 0usize)
     };
-    // The placeholder glyph scales with the icon size relative to the configured
-    // baseline; in auto mode (icon_size = 0) the 72px default baseline applies.
-    let glyph_base = if settings.icon_size > 0.0 { settings.icon_size } else { 72.0 };
-    let glyph_size = settings.placeholder_glyph_size * icon_size / glyph_base;
-
     // Each cell is a fixed `pitch_h`-wide slot with the icon centred on top and
     // its label below; the row gap completes the vertical pitch. The hover
     // growth is paint-only, so no cell ever resizes and neighbours never move.
@@ -1226,7 +1247,6 @@ fn icons_view(
                         opacity,
                         text_primary,
                         icon_size,
-                        glyph_size,
                         pitch_h,
                         label_size,
                         label_spacing,
@@ -1337,7 +1357,6 @@ fn icon_tile(
     opacity: f32,
     text_primary: Color,
     icon_size: f32,
-    glyph_size: f32,
     cell_width: f32,
     label_size: f32,
     label_spacing: f32,
@@ -1360,9 +1379,10 @@ fn icon_tile(
         .drop_shadow(0.0, 3.0, 8.0, tile_shadow(opacity))
         .hover_scale(HOVER_SCALE)
         .hover(tile_hover())
-        .child(txt(app.glyph, glyph_size, fade(Color::WHITE, opacity)));
+        .child(tile_glyph(app.glyph, icon_size, fade(Color::WHITE, opacity)));
 
-    // LaunchOS label: medium weight, single line + ellipsis when the name is too long
+    // LaunchOS label: regular weight (SPEC 3.51 — the icons layout no longer
+    // emphasizes its labels), single line + ellipsis when the name is too long
     // for the cell width (the horizontal pitch), plus the reference's subtle
     // drop shadow (UI-02: "sombra sutil").
     let label = ellipsize(app.name, label_char_budget(cell_width, label_size));
@@ -1373,7 +1393,7 @@ fn icon_tile(
         .children([
             icon,
             text(label.as_str())
-                .font(label_font(label_size))
+                .font(font(label_size))
                 .color(fade(text_primary, opacity))
                 .text_shadow(
                     0.0,
@@ -1449,11 +1469,7 @@ fn app_card(
         .fill(fade(app.color(), opacity))
         .gradient(top, bottom)
         .drop_shadow(0.0, 2.0, 6.0, tile_shadow(opacity))
-        .child(txt(
-            app.glyph,
-            settings.icon_size * settings.glyph_scale,
-            fade(Color::WHITE, opacity),
-        ));
+        .child(tile_glyph(app.glyph, settings.icon_size, fade(Color::WHITE, opacity)));
 
     // SPEC 3.50: anchored on the icons-grid reference — at the Cards default
     // icon the title is the reference size; description and category keep the
@@ -1517,7 +1533,7 @@ fn app_list_row(
         .fill(fade(app.color(), opacity))
         .gradient(top, bottom)
         .drop_shadow(0.0, 2.0, 6.0, tile_shadow(opacity))
-        .child(txt(app.glyph, settings.placeholder_glyph_size, fade(Color::WHITE, opacity)));
+        .child(tile_glyph(app.glyph, settings.icon_size, fade(Color::WHITE, opacity)));
 
     // SPEC 3.50: anchored on the icons-grid reference — at the List default
     // icon the title is the reference size and the category keeps 2/3 of it.
@@ -1581,15 +1597,15 @@ mod tests {
         // linearly with the icon exactly like the icons grid.
         let (main, secondary) = proportional_font_sizes(128.0, config::REFERENCE_ICON_SIZE);
         assert!((main - 24.0).abs() < 1e-6);
-        assert!((secondary - 16.0).abs() < 1e-6);
+        assert!((secondary - 18.0).abs() < 1e-6);
         // Cards default icon (96) also gets the reference size.
         let (cards, cards_sec) = proportional_font_sizes(96.0, config::CARDS_DEFAULT_ICON_SIZE);
         assert!((cards - 24.0).abs() < 1e-6);
-        assert!((cards_sec - 16.0).abs() < 1e-6);
+        assert!((cards_sec - 18.0).abs() < 1e-6);
         // List/Settings default icon (80) likewise.
         let (list, list_sec) = proportional_font_sizes(80.0, config::LIST_DEFAULT_ICON_SIZE);
         assert!((list - 24.0).abs() < 1e-6);
-        assert!((list_sec - 16.0).abs() < 1e-6);
+        assert!((list_sec - 18.0).abs() < 1e-6);
         let (settings, _) = proportional_font_sizes(80.0, config::SETTINGS_DEFAULT_ICON_SIZE);
         assert!((settings - 24.0).abs() < 1e-6);
     }
@@ -1600,27 +1616,79 @@ mod tests {
         // a zero/invalid anchor falls back to the reference icon size.
         let (main, secondary) = proportional_font_sizes(192.0, config::CARDS_DEFAULT_ICON_SIZE);
         assert!((main - 48.0).abs() < 1e-6);
-        assert!((secondary - 32.0).abs() < 1e-6);
+        assert!((secondary - 36.0).abs() < 1e-6);
         let (list, _) = proportional_font_sizes(160.0, config::LIST_DEFAULT_ICON_SIZE);
         assert!((list - 48.0).abs() < 1e-6);
-        // Floor: tiny icons still get a legible main label.
+        // Floor: tiny icons still get a legible main label, and the subtitle
+        // keeps its legibility floor (SPEC 3.52).
         let (tiny, tiny_sec) = proportional_font_sizes(0.0, config::REFERENCE_ICON_SIZE);
         assert!((tiny - 10.0).abs() < 1e-6);
-        assert!((tiny_sec - 10.0 * 2.0 / 3.0).abs() < 1e-6);
+        assert!((tiny_sec - 8.0).abs() < 1e-6);
         // Degenerate anchor (0) does not panic nor divide by zero.
         let (fallback, _) = proportional_font_sizes(128.0, 0.0);
         assert!((fallback - 24.0).abs() < 1e-6);
     }
 
     #[test]
+    fn subtitle_is_always_an_integer_on_the_recommended_ladder() {
+        // SPEC 3.53: at EVERY icon preset of EVERY layout anchor the subtitle
+        // is an integer on the recommended even ladder (~3/4 of the main
+        // label), never a fractional size; the default stays 18 (3/4 of 24).
+        for anchor in [
+            config::REFERENCE_ICON_SIZE,
+            config::CARDS_DEFAULT_ICON_SIZE,
+            config::LIST_DEFAULT_ICON_SIZE,
+            config::SETTINGS_DEFAULT_ICON_SIZE,
+        ] {
+            for icon in (32..=256).step_by(16) {
+                let (main, secondary) = proportional_font_sizes(icon as f32, anchor);
+                assert!(
+                    (secondary % 2.0).abs() < 1e-6 && secondary >= MIN_SUBTITLE_FONT,
+                    "icon {icon} anchor {anchor}: subtitle {secondary} not on ladder"
+                );
+                // ~3/4 of the main label: the snap never drifts more than 2px.
+                assert!(
+                    (secondary - main * 3.0 / 4.0).abs() <= 2.0 + 1e-6,
+                    "icon {icon} anchor {anchor}: subtitle {secondary} drifted from 3/4 of {main}"
+                );
+            }
+        }
+        // The four layout defaults keep the reference pairing 24 -> 18.
+        for anchor in [
+            config::REFERENCE_ICON_SIZE,
+            config::CARDS_DEFAULT_ICON_SIZE,
+            config::LIST_DEFAULT_ICON_SIZE,
+            config::SETTINGS_DEFAULT_ICON_SIZE,
+        ] {
+            let (_, secondary) = proportional_font_sizes(anchor, anchor);
+            assert!((secondary - 18.0).abs() < 1e-6, "anchor {anchor}");
+        }
+    }
+
+    #[test]
     fn every_text_style_pins_inter_variable_and_never_uses_bold() {
-        // SPEC 3.44: the whole interface uses Inter Variable; the emphasis
-        // weight is medium (500) — bold (>= 700) is never used.
+        // SPEC 3.44/3.51: the whole interface uses Inter Variable at the regular
+        // weight (400) — no emphasized weight and no bold (>= 700) anywhere.
         assert_eq!(font(16.0).family, Family::Named(UI_FONT));
-        assert_eq!(label_font(16.0).family, Family::Named(UI_FONT));
         assert_eq!(UI_FONT, "Inter Variable");
         assert_eq!(font(16.0).weight, 400.0);
-        assert_eq!(label_font(16.0).weight, 500.0);
+    }
+
+    #[test]
+    fn tile_symbol_is_half_the_icon_and_centred() {
+        // SPEC 3.51: the symbol inside a tile is 50% of the icon's height at
+        // every icon size, including the auto/zero fallbacks.
+        assert_eq!(tile_glyph_size(128.0), 64.0);
+        assert_eq!(tile_glyph_size(96.0), 48.0);
+        assert_eq!(tile_glyph_size(80.0), 40.0);
+        assert_eq!(tile_glyph_size(0.0), 0.0);
+        // The centred wrapper grows with the symbol, so it stays centred on
+        // both axes inside the fixed tile at every size.
+        let symbol = tile_glyph("\u{25A6}", 128.0, Color::WHITE);
+        let style = symbol.children[0].text.as_ref().unwrap().style;
+        assert_eq!(style.size, 64.0);
+        assert_eq!(style.weight, 400.0);
+        assert_eq!(style.family, Family::Named(UI_FONT));
     }
 
     #[test]
@@ -1777,6 +1845,22 @@ mod tests {
         // height for the (larger) indicator, shrinking the page icons further.
         let (paged2, _) = fit_icon_size(0.0, 8, 5, 4000.0, 1000.0, 0.0, true, 2.0);
         assert!(paged2 <= paged, "2× reserve must not grow the page icons");
+    }
+
+    #[test]
+    fn default_eight_column_grid_fits_at_the_default_icon_size() {
+        // User request (SPEC 7.2): the Icons grid defaults to 8 columns. At the
+        // default icon size (128) on a 4K sheet — content width 3072 × 0.8 =
+        // 2457.6px — the 8 columns must fit without the fit logic shrinking
+        // them back to 7. The horizontal pitch was trimmed to 2.39× to make
+        // this fit (8 × 128 × 2.39 = 2447.4px ≤ 2457.6px).
+        let content_width = 3072.0 * 0.8;
+        let (icon, columns) = fit_icon_size(128.0, 8, 5, content_width, 0.0, 0.0, false, 1.0);
+        assert!(
+            (icon - 128.0).abs() < 0.01,
+            "the icon must stay at the configured size, got {icon}"
+        );
+        assert_eq!(columns, 8, "the 8th column must fit at the default icon size");
     }
 
     /// UI-02: the squircle radius is proportional to the icon size (~23% of the

@@ -164,7 +164,7 @@ border_width = 1.0
 # authoritative icon size (0 = auto: the grid derives its size from the
 # available area following the LaunchOS reference proportions,
 # LAUNCHOS_UI_REFERENCE[_4K].md).
-columns = 7
+columns = 8
 rows = 5
 grid_mode = "scroll"
 max_grid_width = 0.0
@@ -174,7 +174,8 @@ tile_width = 98.0
 icon_size = 128.0
 icon_corner_radius = 20.0
 icon_border_width = 1.0
-placeholder_glyph_size = 28.0
+# O símbolo do ícone NÃO é uma chave: ele mede 50% da altura do ícone e fica
+# perfeitamente centralizado no tile (SPEC 3.51, ui.rs::tile_glyph_size).
 icon_label_spacing = 9.0
 
 [ui.cards]
@@ -186,10 +187,10 @@ row_spacing = 16.0
 padding = 15.0
 icon_size = 96.0
 icon_corner_radius = 15.0
-glyph_scale = 0.40
+# Símbolo = 50% do ícone, centralizado (SPEC 3.51).
 icon_text_spacing = 14.0
 # Fontes do cartão derivadas da proporção 3/16 × ícone (SPEC 3.48, seção 7.2):
-# título = ícone × 0,1875, descrição/categoria = 2/3 do título.
+# título = ícone × 0,1875, descrição/categoria = 3/4 do título.
 text_spacing = 5.0
 border_width = 0.5
 surface_corner_radius = 16.0
@@ -200,7 +201,7 @@ padding_vertical = 10.0
 padding_horizontal = 14.0
 icon_size = 80.0
 icon_corner_radius = 11.0
-placeholder_glyph_size = 15.0
+# Símbolo = 50% do ícone, centralizado (SPEC 3.51).
 # Fontes da linha derivadas da proporção 3/16 × ícone (SPEC 3.48, seção 7.2).
 text_spacing = 3.0
 icon_text_spacing = 14.0
@@ -227,7 +228,7 @@ padding_vertical = 10.0
 padding_horizontal = 14.0
 icon_size = 80.0
 icon_corner_radius = 11.0
-glyph_size = 15.0
+# Símbolo = 50% do ícone, centralizado (SPEC 3.51).
 # Fontes do cartão derivadas da proporção 3/16 × ícone (SPEC 3.48, seção 7.2);
 # o chip de valor usa o tamanho do título.
 text_spacing = 3.0

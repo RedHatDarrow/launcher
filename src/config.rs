@@ -339,7 +339,8 @@ pub struct IconsUiConfig {
     pub icon_border_color: String,
     pub icon_border_opacity: f32,
     pub icon_border_width: f32,
-    pub placeholder_glyph_size: f32,
+    // SPEC 3.51: the symbol inside a tile is not a key — it is 50% of the icon
+    // size (ui.rs::tile_glyph_size), perfectly centred in the tile.
     pub icon_label_spacing: f32,
 }
 
@@ -354,7 +355,7 @@ pub struct CardsUiConfig {
     pub padding: f32,
     pub icon_size: f32,
     pub icon_corner_radius: f32,
-    pub glyph_scale: f32,
+    // SPEC 3.51: the card symbol is 50% of the icon size (ui.rs::tile_glyph_size).
     pub icon_text_spacing: f32,
     // SPEC 3.48: title/description/category font sizes are not keys — they
     // derive from the icons-grid proportion (ui.rs::proportional_font_sizes).
@@ -375,7 +376,7 @@ pub struct ListUiConfig {
     pub padding_horizontal: f32,
     pub icon_size: f32,
     pub icon_corner_radius: f32,
-    pub placeholder_glyph_size: f32,
+    // SPEC 3.51: the row symbol is 50% of the icon size (ui.rs::tile_glyph_size).
     // SPEC 3.48: title/category font sizes derive from the icons-grid
     // proportion (ui.rs::proportional_font_sizes); no longer configuration.
     pub text_spacing: f32,
@@ -420,7 +421,7 @@ pub struct SettingsUiConfig {
     pub padding_horizontal: f32,
     pub icon_size: f32,
     pub icon_corner_radius: f32,
-    pub glyph_size: f32,
+    // SPEC 3.51: the card symbol is 50% of the icon size (ui.rs::tile_glyph_size).
     // SPEC 3.48: title/description/value font sizes derive from the
     // icons-grid proportion (ui.rs::proportional_font_sizes); no longer
     // configuration.
@@ -804,26 +805,20 @@ impl AppConfig {
             ("ui.mode_switch.corner_radius", self.ui.mode_switch.corner_radius),
             ("ui.icons.tile_width", self.ui.icons.tile_width),
             ("ui.icons.icon_corner_radius", self.ui.icons.icon_corner_radius),
-            ("ui.icons.placeholder_glyph_size", self.ui.icons.placeholder_glyph_size),
             ("ui.cards.icon_size", self.ui.cards.icon_size),
             ("ui.cards.icon_corner_radius", self.ui.cards.icon_corner_radius),
-            ("ui.cards.glyph_scale", self.ui.cards.glyph_scale),
             ("ui.cards.surface_corner_radius", self.ui.cards.surface_corner_radius),
             ("ui.list.icon_size", self.ui.list.icon_size),
             ("ui.list.icon_corner_radius", self.ui.list.icon_corner_radius),
-            ("ui.list.placeholder_glyph_size", self.ui.list.placeholder_glyph_size),
             ("ui.list.disclosure_glyph_size", self.ui.list.disclosure_glyph_size),
             ("ui.list.surface_corner_radius", self.ui.list.surface_corner_radius),
             ("ui.settings.min_card_width_inches", self.ui.settings.min_card_width_inches),
             ("ui.settings.icon_size", self.ui.settings.icon_size),
             ("ui.settings.icon_corner_radius", self.ui.settings.icon_corner_radius),
-            ("ui.settings.glyph_size", self.ui.settings.glyph_size),
             ("ui.settings.surface_corner_radius", self.ui.settings.surface_corner_radius),
         ] {
             finite_positive(name, value)?;
         }
-
-        finite_range("ui.cards.glyph_scale", self.ui.cards.glyph_scale, 0.05, 1.0)?;
 
         finite_range(
             "ui.settings.min_card_width_fallback_fraction",
@@ -961,6 +956,13 @@ const RETIRED_KEYS: &[&[&str]] = &[
     &["ui", "settings", "title_font_size"],
     &["ui", "settings", "description_font_size"],
     &["ui", "settings", "value_font_size"],
+    // SPEC 3.51: every tile symbol is 50% of its icon size and perfectly
+    // centred (ui.rs::tile_glyph_size) — the former per-layout symbol sizes no
+    // longer configure anything.
+    &["ui", "icons", "placeholder_glyph_size"],
+    &["ui", "cards", "glyph_scale"],
+    &["ui", "list", "placeholder_glyph_size"],
+    &["ui", "settings", "glyph_size"],
 ];
 
 /// Drop every retired key from `table` (no-op when absent).
