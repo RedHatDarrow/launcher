@@ -1351,4 +1351,54 @@ mod tests {
         let config: AppConfig = merged.try_into().unwrap();
         config.validate().unwrap();
     }
+
+    /// TEMP reproduction of the Settings theme-toggle flow (run with
+    /// --test-threads=1 --exact; mutates process env).
+    #[test]
+    fn repro_theme_toggle() {
+        let base = std::env::temp_dir().join(format!("ali-glass-repro-{}", std::process::id()));
+        // user_dir() = $XDG_CONFIG_HOME/ali-glass, current_dir() = $XDG_STATE_HOME/ali-glass.
+        let cfg_base = base.join("config");
+        let state_base = base.join("state");
+        let cfg_dir = cfg_base.join("ali-glass");
+        let state_dir = state_base.join("ali-glass");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&cfg_dir).unwrap();
+        fs::create_dir_all(&state_dir).unwrap();
+        // User config pins theme = night (like the user's real file).
+        fs::write(cfg_dir.join("config.toml"), "theme = \"night\"\n").unwrap();
+        fs::write(cfg_dir.join("theme_day.toml"), "").unwrap();
+        fs::write(cfg_dir.join("theme_night.toml"), "").unwrap();
+        // SAFETY: single-threaded reproduction test (--test-threads=1).
+        unsafe {
+            std::env::set_var("XDG_CONFIG_HOME", &cfg_base);
+            std::env::set_var("XDG_STATE_HOME", &state_base);
+        }
+
+        // Startup build (no current layer yet).
+        let mut config = AppConfig::build(None).expect("build");
+        println!("STARTUP theme={} sheet={:?}", config.theme, config.sheet.color);
+        assert_eq!(config.theme, "night");
+        let night_sheet = config.sheet.color.clone();
+
+        // apply_session overrides to day (session state says day).
+        config = AppConfig::reload_with_theme("day").expect("reload day");
+        println!("AFTER apply_session(day) theme={} sheet={:?}", config.theme, config.sheet.color);
+        assert_eq!(config.theme, "day");
+        let day_sheet = config.sheet.color.clone();
+        assert_ne!(day_sheet, night_sheet);
+
+        // --- toggle_theme: day -> night ---
+        let next = "night";
+        config
+            .record_current(KEY_THEME, toml::Value::String(next.to_owned()))
+            .expect("record_current");
+        println!("current layer after record: {}", fs::read_to_string(state_dir.join("config.toml")).unwrap());
+        config = AppConfig::reload_with_theme(next).expect("reload night");
+        println!("AFTER toggle theme={} sheet={:?}", config.theme, config.sheet.color);
+        assert_eq!(config.theme, "night", "theme must become night after toggle");
+        assert_eq!(config.sheet.color, night_sheet, "sheet color must be the night color after toggle");
+
+        fs::remove_dir_all(&base).ok();
+    }
 }
