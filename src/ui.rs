@@ -1389,6 +1389,13 @@ fn icon_tile(
         ])
 }
 
+/// Cards-layout card width (SPEC 7.2, user request): tied to the icon size —
+/// the card is exactly three icon widths plus the padding of both sides
+/// (`3 x icon_size + 2 x padding`). Pure and unit-tested.
+fn cards_card_width(icon_size: f32, padding: f32) -> f32 {
+    3.0 * icon_size + 2.0 * padding
+}
+
 fn cards_view(
     apps: &[DemoApp],
     opacity: f32,
@@ -1397,16 +1404,21 @@ fn cards_view(
     text_secondary: Color,
 ) -> El {
     let columns = settings.columns.max(1);
+    // The card width is derived from the icon size (SPEC 7.2), never configured
+    // independently: `3 x icon_size + 2 x padding`.
+    let card_width = cards_card_width(settings.icon_size, settings.padding);
     // Every row — including a short trailing one — carries the full grid width
     // so cards pack from the start: the last row's first card aligns with the
     // first card of the other rows instead of the row being centred (SPEC 7.2).
-    let row_width = grid_row_width(columns, settings.width, settings.column_spacing);
+    let row_width = grid_row_width(columns, card_width, settings.column_spacing);
     let rows: Vec<El> = apps
         .chunks(columns)
         .map(|chunk| {
             let cards: Vec<El> = chunk
                 .iter()
-                .map(|app| app_card(*app, opacity, settings, text_primary, text_secondary))
+                .map(|app| {
+                    app_card(*app, opacity, settings, card_width, text_primary, text_secondary)
+                })
                 .collect();
             row()
                 .gap(settings.column_spacing)
@@ -1425,6 +1437,7 @@ fn app_card(
     app: DemoApp,
     opacity: f32,
     settings: &config::CardsUiConfig,
+    card_width: f32,
     text_primary: Color,
     text_secondary: Color,
 ) -> El {
@@ -1454,7 +1467,7 @@ fn app_card(
 
     el()
         .padding(settings.padding)
-        .w(settings.width)
+        .w(card_width)
         .radius(settings.surface_corner_radius)
         .fill(
             config::color(&settings.surface_color)
@@ -1653,6 +1666,18 @@ mod tests {
         assert!((grid_row_width(6, 320.0, 16.0) - (6.0 * 320.0 + 5.0 * 16.0)).abs() < 1e-6);
         // Icon-grid cells pack without gap: width is columns × pitch.
         assert!((grid_row_width(8, 74.0, 0.0) - 592.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cards_card_width_is_three_icons_plus_both_paddings() {
+        // SPEC 7.2 (user request): the card width is tied to the icon size —
+        // `3 x icon_size + 2 x padding`. Defaults: 3 x 96 + 2 x 15 = 318.
+        assert!((cards_card_width(96.0, 15.0) - 318.0).abs() < 1e-6);
+        // The width scales linearly with the icon size.
+        assert!((cards_card_width(128.0, 15.0) - 414.0).abs() < 1e-6);
+        assert!((cards_card_width(64.0, 20.0) - 232.0).abs() < 1e-6);
+        // Zero padding collapses to exactly three icon widths.
+        assert!((cards_card_width(100.0, 0.0) - 300.0).abs() < 1e-6);
     }
 
     #[test]

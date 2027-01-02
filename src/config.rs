@@ -349,7 +349,8 @@ pub struct CardsUiConfig {
     pub columns: usize,
     pub column_spacing: f32,
     pub row_spacing: f32,
-    pub width: f32,
+    // SPEC 3.49: the card width is not a key — it is derived from the icon size
+    // (`3 x icon_size + 2 x padding`, see ui.rs::cards_card_width).
     pub padding: f32,
     pub icon_size: f32,
     pub icon_corner_radius: f32,
@@ -949,6 +950,9 @@ const RETIRED_KEYS: &[&[&str]] = &[
     // secondary = 2/3 of it) now covers every layout — these former keys no
     // longer configure anything (see ui.rs::proportional_font_sizes).
     &["ui", "cards", "title_font_size"],
+    // SPEC 3.49: the Cards-layout card width is derived from the icon size
+    // (3 x icon_size + 2 x padding, ui.rs::cards_card_width) — the former
+    // independent width key no longer configures anything.
     &["ui", "cards", "width"],
     &["ui", "cards", "description_font_size"],
     &["ui", "cards", "category_font_size"],
