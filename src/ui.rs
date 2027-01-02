@@ -341,11 +341,33 @@ const MIN_PAGED_ICON: f32 = 24.0;
 
 /// LaunchOS grid proportions (LAUNCHOS_UI_REFERENCE UI-02, measured on the
 /// 1920px reference frames): horizontal pitch ≈ 246.5px for a 102px icon
-/// (≈ 2.42×), vertical pitch ≈ 181px (≈ 1.77×), label ≈ 17.5px (≈ 0.175×).
+/// (≈ 2.42×), vertical pitch ≈ 181px (≈ 1.77×), label = 3/16 × ícone.
 /// The grid re-aligns proportionally whenever the icon size changes.
 pub const PITCH_H_FACTOR: f32 = 2.42;
 pub const PITCH_V_FACTOR: f32 = 1.77;
-pub const LABEL_FACTOR: f32 = 0.175;
+// Label size = 3/16 × icon size (SPEC 7.2). Every preset is a multiple of 16,
+// so the label is an exact integer at every size (6–48px; 24px at the default
+// 128px icon) — no fractional font sizes, keeping the font's proportions.
+pub const LABEL_FACTOR: f32 = 0.1875;
+
+/// SPEC 3.50: the icons-grid reference size — the main label at the 128px
+/// reference icon, the single typography every layout is anchored on.
+pub const REFERENCE_LABEL_FONT: f32 = config::REFERENCE_ICON_SIZE * LABEL_FACTOR;
+/// Legibility floor for the main label (tiny/auto icons).
+const MIN_LABEL_FONT: f32 = 10.0;
+
+/// SPEC 3.48/3.50: one typography rule for EVERY layout. Each layout renders
+/// its main label (app name in cards/list, setting title, icon-grid label) at
+/// the icons-grid reference size (`REFERENCE_LABEL_FONT` = 24px) **at its own
+/// default icon size** (`anchor`), so every layout reads the same size at rest
+/// and, whenever the icon size changes in Settings, the fonts scale exactly
+/// like the icons grid does (linear in the icon size, floor 10). The secondary
+/// text keeps the project's 2/3 subtitle proportion of the main label.
+fn proportional_font_sizes(icon_size: f32, anchor: f32) -> (f32, f32) {
+    let anchor = if anchor > 0.0 { anchor } else { config::REFERENCE_ICON_SIZE };
+    let main = (icon_size * REFERENCE_LABEL_FONT / anchor).max(MIN_LABEL_FONT);
+    (main, main * (2.0 / 3.0))
+}
 
 /// Hover growth of an icon tile (UI-02: a subtle ~3–6% scale-up). Applied as a
 /// paint-only transform (`El::hover_scale`): layout and hit testing keep the
@@ -1033,14 +1055,19 @@ fn setting_card(
             fade(Color::WHITE, opacity),
         ));
 
+    // SPEC 3.50: anchored on the icons-grid reference — at the Settings
+    // default icon the title is the reference size; description and value chip
+    // follow the icon proportionally.
+    let (title_size, secondary_size) =
+        proportional_font_sizes(settings.icon_size, config::SETTINGS_DEFAULT_ICON_SIZE);
     let title_text = txt(
         title.as_str(),
-        settings.title_font_size,
+        title_size,
         fade(config::color(&text_colors.text_primary), opacity),
     );
     let description_text = txt(
         description.as_str(),
-        settings.description_font_size,
+        secondary_size,
         fade(config::color(&text_colors.text_secondary), opacity),
     );
     let text_column =
@@ -1065,7 +1092,7 @@ fn setting_card(
         })
         .child(txt(
             value.as_str(),
-            settings.value_font_size,
+            title_size,
             fade(Color::WHITE, opacity),
         ));
 
@@ -1087,7 +1114,7 @@ fn setting_card(
                 })
                 .child(txt(
                     PENCIL_GLYPH,
-                    settings.value_font_size,
+                    title_size,
                     fade(Color::WHITE, opacity),
                 )),
         )
@@ -1165,7 +1192,7 @@ fn icons_view(
     // a short trailing row keeps this width, so its first item stays in the
     // first column instead of the row being centred (SPEC 7.2).
     let grid_width = grid_row_width(columns, pitch_h, 0.0);
-    let label_size = (icon_size * LABEL_FACTOR).max(10.0);
+    let (label_size, _) = proportional_font_sizes(icon_size, config::REFERENCE_ICON_SIZE);
     let label_spacing = icon_size * 0.06;
     let label_band = label_size * LINE_FACTOR;
     let row_gap = (pitch_v - icon_size - label_spacing - label_band).max(0.0);
@@ -1415,17 +1442,14 @@ fn app_card(
             fade(Color::WHITE, opacity),
         ));
 
-    let name = txt(app.name, settings.title_font_size, fade(text_primary, opacity));
-    let description = txt(
-        app.description,
-        settings.description_font_size,
-        fade(text_secondary, opacity),
-    );
-    let category = txt(
-        app.category,
-        settings.category_font_size,
-        fade(text_secondary, opacity),
-    );
+    // SPEC 3.50: anchored on the icons-grid reference — at the Cards default
+    // icon the title is the reference size; description and category keep the
+    // 2/3 proportion and everything scales with the icon.
+    let (title_size, secondary_size) =
+        proportional_font_sizes(settings.icon_size, config::CARDS_DEFAULT_ICON_SIZE);
+    let name = txt(app.name, title_size, fade(text_primary, opacity));
+    let description = txt(app.description, secondary_size, fade(text_secondary, opacity));
+    let category = txt(app.category, secondary_size, fade(text_secondary, opacity));
     let text_column = col().gap(settings.text_spacing).children([name, description, category]);
 
     el()
@@ -1482,12 +1506,12 @@ fn app_list_row(
         .drop_shadow(0.0, 2.0, 6.0, tile_shadow(opacity))
         .child(txt(app.glyph, settings.placeholder_glyph_size, fade(Color::WHITE, opacity)));
 
-    let name = txt(app.name, settings.title_font_size, fade(text_primary, opacity));
-    let category = txt(
-        app.category,
-        settings.category_font_size,
-        fade(text_secondary, opacity),
-    );
+    // SPEC 3.50: anchored on the icons-grid reference — at the List default
+    // icon the title is the reference size and the category keeps 2/3 of it.
+    let (title_size, secondary_size) =
+        proportional_font_sizes(settings.icon_size, config::LIST_DEFAULT_ICON_SIZE);
+    let name = txt(app.name, title_size, fade(text_primary, opacity));
+    let category = txt(app.category, secondary_size, fade(text_secondary, opacity));
     let text_column = col().gap(settings.text_spacing).children([name, category]);
 
     el()
@@ -1535,6 +1559,44 @@ mod tests {
         assert!((search_pill_width(2.0, 4000.0) - 690.0).abs() < 1e-6);
         assert!((search_pill_width(1.0, 300.0) - 300.0).abs() < 1e-6);
         assert!((search_pill_width(0.5, 4000.0) - 240.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn every_layout_shares_one_reference_typography() {
+        // SPEC 3.50: every layout renders its main label at the icons-grid
+        // reference size (24px) at its own default icon size, and scales it
+        // linearly with the icon exactly like the icons grid.
+        let (main, secondary) = proportional_font_sizes(128.0, config::REFERENCE_ICON_SIZE);
+        assert!((main - 24.0).abs() < 1e-6);
+        assert!((secondary - 16.0).abs() < 1e-6);
+        // Cards default icon (96) also gets the reference size.
+        let (cards, cards_sec) = proportional_font_sizes(96.0, config::CARDS_DEFAULT_ICON_SIZE);
+        assert!((cards - 24.0).abs() < 1e-6);
+        assert!((cards_sec - 16.0).abs() < 1e-6);
+        // List/Settings default icon (80) likewise.
+        let (list, list_sec) = proportional_font_sizes(80.0, config::LIST_DEFAULT_ICON_SIZE);
+        assert!((list - 24.0).abs() < 1e-6);
+        assert!((list_sec - 16.0).abs() < 1e-6);
+        let (settings, _) = proportional_font_sizes(80.0, config::SETTINGS_DEFAULT_ICON_SIZE);
+        assert!((settings - 24.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fonts_scale_with_the_icon_size_like_the_icons_grid() {
+        // SPEC 3.50: doubling the icon doubles the fonts (icons grid rule), and
+        // a zero/invalid anchor falls back to the reference icon size.
+        let (main, secondary) = proportional_font_sizes(192.0, config::CARDS_DEFAULT_ICON_SIZE);
+        assert!((main - 48.0).abs() < 1e-6);
+        assert!((secondary - 32.0).abs() < 1e-6);
+        let (list, _) = proportional_font_sizes(160.0, config::LIST_DEFAULT_ICON_SIZE);
+        assert!((list - 48.0).abs() < 1e-6);
+        // Floor: tiny icons still get a legible main label.
+        let (tiny, tiny_sec) = proportional_font_sizes(0.0, config::REFERENCE_ICON_SIZE);
+        assert!((tiny - 10.0).abs() < 1e-6);
+        assert!((tiny_sec - 10.0 * 2.0 / 3.0).abs() < 1e-6);
+        // Degenerate anchor (0) does not panic nor divide by zero.
+        let (fallback, _) = proportional_font_sizes(128.0, 0.0);
+        assert!((fallback - 24.0).abs() < 1e-6);
     }
 
     #[test]

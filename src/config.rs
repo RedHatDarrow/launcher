@@ -305,6 +305,17 @@ pub struct ModeSwitchConfig {
     pub border_width: f32,
 }
 
+/// Typography anchors (SPEC 3.50): the default icon size of each layout, as
+/// mirrored from `config/default.toml` (asserted by
+/// `typography_anchors_match_the_embedded_defaults`). Each layout renders its
+/// main label at the icons-grid reference size at its own default icon size,
+/// so the whole interface shares one resting typography and scales with the
+/// icon proportionally.
+pub const REFERENCE_ICON_SIZE: f32 = 128.0;
+pub const CARDS_DEFAULT_ICON_SIZE: f32 = 96.0;
+pub const LIST_DEFAULT_ICON_SIZE: f32 = 80.0;
+pub const SETTINGS_DEFAULT_ICON_SIZE: f32 = 80.0;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IconsUiConfig {
@@ -329,7 +340,6 @@ pub struct IconsUiConfig {
     pub icon_border_opacity: f32,
     pub icon_border_width: f32,
     pub placeholder_glyph_size: f32,
-    pub label_font_size: f32,
     pub icon_label_spacing: f32,
 }
 
@@ -345,9 +355,8 @@ pub struct CardsUiConfig {
     pub icon_corner_radius: f32,
     pub glyph_scale: f32,
     pub icon_text_spacing: f32,
-    pub title_font_size: f32,
-    pub description_font_size: f32,
-    pub category_font_size: f32,
+    // SPEC 3.48: title/description/category font sizes are not keys — they
+    // derive from the icons-grid proportion (ui.rs::proportional_font_sizes).
     pub text_spacing: f32,
     pub surface_color: String,
     pub surface_opacity: f32,
@@ -366,8 +375,8 @@ pub struct ListUiConfig {
     pub icon_size: f32,
     pub icon_corner_radius: f32,
     pub placeholder_glyph_size: f32,
-    pub title_font_size: f32,
-    pub category_font_size: f32,
+    // SPEC 3.48: title/category font sizes derive from the icons-grid
+    // proportion (ui.rs::proportional_font_sizes); no longer configuration.
     pub text_spacing: f32,
     pub icon_text_spacing: f32,
     pub disclosure_glyph: String,
@@ -411,9 +420,9 @@ pub struct SettingsUiConfig {
     pub icon_size: f32,
     pub icon_corner_radius: f32,
     pub glyph_size: f32,
-    pub title_font_size: f32,
-    pub description_font_size: f32,
-    pub value_font_size: f32,
+    // SPEC 3.48: title/description/value font sizes derive from the
+    // icons-grid proportion (ui.rs::proportional_font_sizes); no longer
+    // configuration.
     pub text_spacing: f32,
     pub icon_text_spacing: f32,
     pub surface_color: String,
@@ -795,29 +804,19 @@ impl AppConfig {
             ("ui.icons.tile_width", self.ui.icons.tile_width),
             ("ui.icons.icon_corner_radius", self.ui.icons.icon_corner_radius),
             ("ui.icons.placeholder_glyph_size", self.ui.icons.placeholder_glyph_size),
-            ("ui.icons.label_font_size", self.ui.icons.label_font_size),
-            ("ui.cards.width", self.ui.cards.width),
             ("ui.cards.icon_size", self.ui.cards.icon_size),
             ("ui.cards.icon_corner_radius", self.ui.cards.icon_corner_radius),
             ("ui.cards.glyph_scale", self.ui.cards.glyph_scale),
-            ("ui.cards.title_font_size", self.ui.cards.title_font_size),
-            ("ui.cards.description_font_size", self.ui.cards.description_font_size),
-            ("ui.cards.category_font_size", self.ui.cards.category_font_size),
             ("ui.cards.surface_corner_radius", self.ui.cards.surface_corner_radius),
             ("ui.list.icon_size", self.ui.list.icon_size),
             ("ui.list.icon_corner_radius", self.ui.list.icon_corner_radius),
             ("ui.list.placeholder_glyph_size", self.ui.list.placeholder_glyph_size),
-            ("ui.list.title_font_size", self.ui.list.title_font_size),
-            ("ui.list.category_font_size", self.ui.list.category_font_size),
             ("ui.list.disclosure_glyph_size", self.ui.list.disclosure_glyph_size),
             ("ui.list.surface_corner_radius", self.ui.list.surface_corner_radius),
             ("ui.settings.min_card_width_inches", self.ui.settings.min_card_width_inches),
             ("ui.settings.icon_size", self.ui.settings.icon_size),
             ("ui.settings.icon_corner_radius", self.ui.settings.icon_corner_radius),
             ("ui.settings.glyph_size", self.ui.settings.glyph_size),
-            ("ui.settings.title_font_size", self.ui.settings.title_font_size),
-            ("ui.settings.description_font_size", self.ui.settings.description_font_size),
-            ("ui.settings.value_font_size", self.ui.settings.value_font_size),
             ("ui.settings.surface_corner_radius", self.ui.settings.surface_corner_radius),
         ] {
             finite_positive(name, value)?;
@@ -941,10 +940,23 @@ fn is_empty_table(value: &toml::Value) -> bool {
 const RETIRED_KEYS: &[&[&str]] = &[
     &["ui", "subtitle"],
     &["ui", "section_spacing"],
+    &["ui", "icons", "label_font_size"],
     &["ui", "settings", "card_width"],
     &["animation", "easing"],
     &["animation", "legacy_easing"],
     &["animation", "content_follows_sheet_opacity"],
+    // SPEC 3.48: the same derived proportion (main label = 3/16 x icon,
+    // secondary = 2/3 of it) now covers every layout — these former keys no
+    // longer configure anything (see ui.rs::proportional_font_sizes).
+    &["ui", "cards", "title_font_size"],
+    &["ui", "cards", "width"],
+    &["ui", "cards", "description_font_size"],
+    &["ui", "cards", "category_font_size"],
+    &["ui", "list", "title_font_size"],
+    &["ui", "list", "category_font_size"],
+    &["ui", "settings", "title_font_size"],
+    &["ui", "settings", "description_font_size"],
+    &["ui", "settings", "value_font_size"],
 ];
 
 /// Drop every retired key from `table` (no-op when absent).
@@ -1050,6 +1062,17 @@ mod tests {
     fn embedded_default_config_deserializes_and_validates() {
         let config = AppConfig::defaults();
         config.validate().expect("default config should be valid");
+    }
+
+    #[test]
+    fn typography_anchors_match_the_embedded_defaults() {
+        // SPEC 3.50: the anchors used by ui.rs::proportional_font_sizes must
+        // stay in sync with the embedded defaults, or the layouts drift apart.
+        let config = AppConfig::defaults();
+        assert_eq!(config.ui.icons.icon_size, REFERENCE_ICON_SIZE);
+        assert_eq!(config.ui.cards.icon_size, CARDS_DEFAULT_ICON_SIZE);
+        assert_eq!(config.ui.list.icon_size, LIST_DEFAULT_ICON_SIZE);
+        assert_eq!(config.ui.settings.icon_size, SETTINGS_DEFAULT_ICON_SIZE);
     }
 
     #[test]
@@ -1313,7 +1336,7 @@ mod tests {
     #[test]
     fn retired_keys_are_stripped_before_deserialization() {
         let mut stale: toml::Value = toml::from_str(
-            "[ui]\nsubtitle = \"old\"\nsection_spacing = 24.0\n[ui.settings]\ncard_width = 320.0\n[animation]\neasing = \"ease_out_quart\"\n",
+            "[ui]\nsubtitle = \"old\"\nsection_spacing = 24.0\n[ui.icons]\nlabel_font_size = 22.0\n[ui.cards]\nwidth = 255.0\ntitle_font_size = 16.0\ndescription_font_size = 12.0\ncategory_font_size = 11.0\n[ui.list]\ntitle_font_size = 15.0\ncategory_font_size = 12.0\n[ui.settings]\ncard_width = 320.0\ntitle_font_size = 15.0\ndescription_font_size = 12.0\nvalue_font_size = 13.0\n[animation]\neasing = \"ease_out_quart\"\n",
         )
         .unwrap();
         strip_retired_keys(&mut stale);
