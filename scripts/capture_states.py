@@ -389,17 +389,16 @@ def build_sandbox(root: Path, sig: str, display: str, runtime: Path) -> dict:
     return {"env": env, "cfg": app_cfg, "state_dir": state}
 
 
+# A camada de sessão carrega SOMENTE o que o estado do teste exige
+# (view, tema, grid_mode). Tamanhos de ícone e demais configs ficam com
+# os defaults embutidos — regra do usuário (2027-01-01): captures sempre
+# com a config padrão. Overrides antigos aqui mascaravam os defaults
+# (STATUS 71) e faziam os chips de Settings mentirem.
 STATE_TOML = """schema_version = 1
 
 [interface]
 {view_line}active_theme = "{theme}"
 grid_mode = "{grid}"
-
-[interface.icon_sizes]
-icons = 0
-cards = 128
-list = 96
-settings = 96
 """
 
 

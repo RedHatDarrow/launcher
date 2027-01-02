@@ -160,9 +160,10 @@ border_width = 1.0
 # advances/retreats pages). The style chosen in the Settings layout is
 # persisted in the session state (`XDG_STATE_HOME/ali-glass/state.toml`) and
 # overrides this default on the next run. `max_grid_width` caps the grid width
-# (0 = auto: the grid fills the available content width). `icon_size` caps the
-# icon size (0 = auto: the grid derives its size from the available area
-# following the LaunchOS reference proportions, LAUNCHOS_UI_REFERENCE[_4K].md).
+# (0 = auto: the grid fills the available content width). `icon_size` is the
+# authoritative icon size (0 = auto: the grid derives its size from the
+# available area following the LaunchOS reference proportions,
+# LAUNCHOS_UI_REFERENCE[_4K].md).
 columns = 7
 rows = 5
 grid_mode = "scroll"
@@ -170,44 +171,42 @@ max_grid_width = 0.0
 column_spacing = 26.0
 row_spacing = 28.0
 tile_width = 98.0
-icon_size = 0.0
+icon_size = 128.0
 icon_corner_radius = 20.0
 icon_border_width = 1.0
 placeholder_glyph_size = 28.0
-label_font_size = 13.0
 icon_label_spacing = 9.0
 
 [ui.cards]
+# A largura do cartão NÃO é uma chave: ela é derivada do tamanho do ícone —
+# 3 × icon_size + 2 × padding (SPEC 3.49, seção 7.2).
 columns = 3
 column_spacing = 16.0
 row_spacing = 16.0
-width = 255.0
 padding = 15.0
-icon_size = 52.0
+icon_size = 96.0
 icon_corner_radius = 15.0
 glyph_scale = 0.40
 icon_text_spacing = 14.0
-title_font_size = 16.0
-description_font_size = 12.0
-category_font_size = 11.0
+# Fontes do cartão derivadas da proporção 3/16 × ícone (SPEC 3.48, seção 7.2):
+# título = ícone × 0,1875, descrição/categoria = 2/3 do título.
 text_spacing = 5.0
-border_width = 1.0
+border_width = 0.5
 surface_corner_radius = 16.0
 
 [ui.list]
 row_spacing = 8.0
 padding_vertical = 10.0
 padding_horizontal = 14.0
-icon_size = 38.0
+icon_size = 80.0
 icon_corner_radius = 11.0
 placeholder_glyph_size = 15.0
-title_font_size = 15.0
-category_font_size = 12.0
+# Fontes da linha derivadas da proporção 3/16 × ícone (SPEC 3.48, seção 7.2).
 text_spacing = 3.0
 icon_text_spacing = 14.0
 disclosure_glyph = "›"
 disclosure_glyph_size = 22.0
-border_width = 1.0
+border_width = 0.5
 surface_corner_radius = 16.0
 
 [ui.settings]
@@ -226,13 +225,12 @@ min_card_width_fallback_fraction = 0.10
 row_spacing = 8.0
 padding_vertical = 10.0
 padding_horizontal = 14.0
-icon_size = 38.0
+icon_size = 80.0
 icon_corner_radius = 11.0
 glyph_size = 15.0
-title_font_size = 15.0
-description_font_size = 12.0
-value_font_size = 13.0
+# Fontes do cartão derivadas da proporção 3/16 × ícone (SPEC 3.48, seção 7.2);
+# o chip de valor usa o tamanho do título.
 text_spacing = 3.0
 icon_text_spacing = 14.0
-border_width = 1.0
+border_width = 0.5
 surface_corner_radius = 16.0
