@@ -130,6 +130,12 @@ pub struct State {
     /// `poll`, i.e. after the press's own handlers ran, so a button that focuses
     /// itself cannot steal focus back from the search field afterwards.
     pub refocus_search: bool,
+    /// Whether the pointer is over the search bar's left button while Minimalist
+    /// mode is on (SPEC 3.55). The button's icon stays neutral until hovered.
+    pub search_layout_hovered: bool,
+    /// Whether the pointer is over the search bar's right (gear) button while
+    /// Minimalist mode is on (SPEC 3.55).
+    pub search_gear_hovered: bool,
 }
 
 impl State {
@@ -159,6 +165,8 @@ impl State {
             output_name,
             dots_hovered: false,
             refocus_search: false,
+            search_layout_hovered: false,
+            search_gear_hovered: false,
         }
     }
 
@@ -220,30 +228,97 @@ impl State {
         self.persist_session();
     }
 
+    /// The presentation layout the launcher returns to when leaving Settings
+    /// (SPEC 3.55). `last_presentation_layout` never records Settings, so it is
+    /// exactly "the layout the user was on before opening Settings".
+    pub fn previous_presentation_layout(&self) -> ViewMode {
+        self.last_presentation_layout
+            .map(ViewMode::from_name)
+            .unwrap_or(ViewMode::Icons)
+    }
+
+    /// Minimalist mode's gear button (SPEC 3.55): opens the Settings layout, and
+    /// pressing it again returns to the previous presentation layout.
+    pub fn toggle_settings_layout(&mut self) {
+        let next = minimalist_gear_target(self.view_mode, self.previous_presentation_layout());
+        self.set_view_mode(next);
+    }
+
+    /// Minimalist mode's layout button (SPEC 3.55): advances to the next
+    /// presentation layout, skipping Settings. While Settings is open it behaves
+    /// like the gear button and returns to the previous presentation layout.
+    pub fn cycle_presentation_layout(&mut self) {
+        let next = minimalist_layout_target(self.view_mode, self.previous_presentation_layout());
+        self.set_view_mode(next);
+    }
+
+    /// Toggle Minimalist mode from the Settings layout (SPEC 3.55). The choice is
+    /// recorded in the current-session layer like the other Settings options, so
+    /// it shows the modified marker and the pencil action (SPEC 11.6).
+    pub fn toggle_minimalist(&mut self) {
+        let next = !self.config.ui.minimalist;
+        if let Err(error) = self.config.record_current(
+            config::KEY_MINIMALIST,
+            toml::Value::Boolean(next),
+        ) {
+            eprintln!("Ali Glass: could not record minimalist change: {error}");
+        }
+        self.config.ui.minimalist = next;
+    }
+
+    /// The current icon size of one layout (SPEC 7.2).
+    fn icon_size_of(&self, mode: ViewMode) -> f32 {
+        match mode {
+            ViewMode::Icons => self.config.ui.icons.icon_size,
+            ViewMode::Cards => self.config.ui.cards.icon_size,
+            ViewMode::List => self.config.ui.list.icon_size,
+            ViewMode::Settings => self.config.ui.settings.icon_size,
+        }
+    }
+
+    /// Apply a new icon size to one layout in memory (SPEC 7.2).
+    fn set_icon_size(&mut self, mode: ViewMode, value: f32) {
+        match mode {
+            ViewMode::Icons => self.config.ui.icons.icon_size = value,
+            ViewMode::Cards => self.config.ui.cards.icon_size = value,
+            ViewMode::List => self.config.ui.list.icon_size = value,
+            ViewMode::Settings => self.config.ui.settings.icon_size = value,
+        }
+    }
+
+    /// Record a new icon size in the current-session layer and persist the
+    /// session state (SPEC 11.7).
+    fn record_icon_size(&mut self, mode: ViewMode, value: f32) {
+        if let Err(error) = self.config.record_current(
+            config::icon_size_key(mode.name()),
+            toml::Value::Float(f64::from(value)),
+        ) {
+            eprintln!("Ali Glass: could not record icon size change: {error}");
+        }
+    }
+
     /// Cycle the icon size of one layout through the standard icon resolutions
     /// (SPEC 7.2): the Settings layout exposes one such card per layout. The
     /// grid re-aligns proportionally to the new size (LaunchOS ratios), and the
     /// choice is persisted to the session state (SPEC 11.7).
     pub fn cycle_icon_size(&mut self, mode: ViewMode) {
-        let current = match mode {
-            ViewMode::Icons => self.config.ui.icons.icon_size,
-            ViewMode::Cards => self.config.ui.cards.icon_size,
-            ViewMode::List => self.config.ui.list.icon_size,
-            ViewMode::Settings => self.config.ui.settings.icon_size,
-        };
-        let next = next_icon_size(current);
-        match mode {
-            ViewMode::Icons => self.config.ui.icons.icon_size = next,
-            ViewMode::Cards => self.config.ui.cards.icon_size = next,
-            ViewMode::List => self.config.ui.list.icon_size = next,
-            ViewMode::Settings => self.config.ui.settings.icon_size = next,
-        }
-        if let Err(error) = self.config.record_current(
-            config::icon_size_key(mode.name()),
-            toml::Value::Float(f64::from(next)),
-        ) {
-            eprintln!("Ali Glass: could not record icon size change: {error}");
-        }
+        let next = next_icon_size(self.icon_size_of(mode));
+        self.set_icon_size(mode, next);
+        self.record_icon_size(mode, next);
+        self.persist_session();
+    }
+
+    /// Step one layout's icon size one interval along the Settings icon-size
+    /// cycle (SPEC 3.56): `up` enlarges (the same direction as the Settings
+    /// card, [`next_icon_size`]), `down` shrinks ([`prev_icon_size`]). Used by
+    /// the Minimalist search-bar layout icon's mouse wheel. The choice is
+    /// recorded in the current-session layer and persisted like any other
+    /// Settings change.
+    pub fn step_icon_size(&mut self, mode: ViewMode, up: bool) {
+        let current = self.icon_size_of(mode);
+        let next = if up { next_icon_size(current) } else { prev_icon_size(current) };
+        self.set_icon_size(mode, next);
+        self.record_icon_size(mode, next);
         self.persist_session();
     }
 
@@ -306,6 +381,25 @@ pub fn next_icon_size(current: f32) -> f32 {
             .iter()
             .copied()
             .find(|preset| *preset > current + 0.5)
+            .unwrap_or(0.0)
+    }
+}
+
+/// The previous value of the Settings icon-size cycle (SPEC 3.56): the exact
+/// mirror of [`next_icon_size`], so `prev(next(x)) == x` and `next(prev(x)) == x`
+/// for every preset. Auto (`0`) sits between the last and first presets in the
+/// cycle: stepping down from a preset below the first one lands on Auto, and
+/// stepping down from Auto wraps to the last preset (256).
+pub fn prev_icon_size(current: f32) -> f32 {
+    let last = ICON_SIZE_PRESETS[ICON_SIZE_PRESETS.len() - 1];
+    if current <= 0.5 {
+        last
+    } else {
+        ICON_SIZE_PRESETS
+            .iter()
+            .copied()
+            .rev()
+            .find(|preset| *preset < current - 0.5)
             .unwrap_or(0.0)
     }
 }
@@ -562,6 +656,39 @@ fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     handle_chord(state, event, tx)
 }
 
+/// The presentation layout that follows `mode` when the Minimalist search-bar
+/// button is pressed (SPEC 3.55): Icons → Cards → List → Icons. Settings is
+/// never a cycling target — it is only reachable through the gear button.
+fn next_presentation_layout(mode: ViewMode) -> ViewMode {
+    match mode {
+        ViewMode::Icons => ViewMode::Cards,
+        ViewMode::Cards => ViewMode::List,
+        _ => ViewMode::Icons,
+    }
+}
+
+/// What the Minimalist gear button selects (SPEC 3.55): Settings when a
+/// presentation layout is showing, and the previous presentation layout when
+/// Settings is already open.
+fn minimalist_gear_target(mode: ViewMode, previous: ViewMode) -> ViewMode {
+    if mode == ViewMode::Settings {
+        previous
+    } else {
+        ViewMode::Settings
+    }
+}
+
+/// What the Minimalist layout button selects (SPEC 3.55): the next presentation
+/// layout, or — while Settings is open — the previous presentation layout, which
+/// is the same behaviour as the gear button.
+fn minimalist_layout_target(mode: ViewMode, previous: ViewMode) -> ViewMode {
+    if mode == ViewMode::Settings {
+        previous
+    } else {
+        next_presentation_layout(mode)
+    }
+}
+
 /// Registers the event-loop waker so the single-instance IPC thread can wake an
 /// idle launcher as soon as a toggle arrives.
 fn setup(_state: &mut State, waker: rune::Waker) {
@@ -778,6 +905,38 @@ mod tests {
     }
 
     #[test]
+    fn search_placeholder_names_the_current_layout() {
+        assert_eq!(
+            ui::placeholder_with_layout("Search Applications", "Icons"),
+            "Search Applications - Icons"
+        );
+        assert_eq!(
+            ui::placeholder_with_layout("Search Applications", "Cards"),
+            "Search Applications - Cards"
+        );
+    }
+
+    #[test]
+    fn minimalist_gear_toggles_settings_and_returns_to_the_previous_layout() {
+        // From a presentation layout the gear opens Settings.
+        assert_eq!(minimalist_gear_target(ViewMode::Icons, ViewMode::List), ViewMode::Settings);
+        assert_eq!(minimalist_gear_target(ViewMode::List, ViewMode::Icons), ViewMode::Settings);
+        // From Settings it returns to the layout the user came from.
+        assert_eq!(minimalist_gear_target(ViewMode::Settings, ViewMode::List), ViewMode::List);
+    }
+
+    #[test]
+    fn minimalist_layout_button_cycles_and_never_lands_on_settings() {
+        assert_eq!(next_presentation_layout(ViewMode::Icons), ViewMode::Cards);
+        assert_eq!(next_presentation_layout(ViewMode::Cards), ViewMode::List);
+        assert_eq!(next_presentation_layout(ViewMode::List), ViewMode::Icons);
+        // Settings is not part of the cycle.
+        assert_ne!(next_presentation_layout(ViewMode::Settings), ViewMode::Settings);
+        // While Settings is open the layout button returns to the previous layout.
+        assert_eq!(minimalist_layout_target(ViewMode::Settings, ViewMode::List), ViewMode::List);
+    }
+
+    #[test]
     fn alt_digit_chords_select_their_layout() {
         for (digit, mode) in [('1', ViewMode::Icons), ('2', ViewMode::Cards), ('3', ViewMode::List), ('4', ViewMode::Settings)] {
             assert_eq!(
@@ -842,6 +1001,25 @@ mod tests {
         // A session value that is not a preset advances to the next larger one.
         assert_eq!(next_icon_size(100.0), 112.0);
         assert_eq!(next_icon_size(256.0), 0.0);
+    }
+
+    /// SPEC 3.56: the Minimalist search-bar wheel steps the icon size down with
+    /// `prev_icon_size`, the exact mirror of `next_icon_size` — every preset
+    /// round-trips and Auto wraps to the last preset.
+    #[test]
+    fn icon_size_cycle_reverses_exactly() {
+        assert_eq!(prev_icon_size(0.0), 256.0); // Auto wraps down to the last preset
+        assert_eq!(prev_icon_size(32.0), 0.0); // the first preset steps down to Auto
+        assert_eq!(prev_icon_size(48.0), 32.0);
+        assert_eq!(prev_icon_size(256.0), 240.0);
+        // A session value that is not a preset retreats to the next smaller one.
+        assert_eq!(prev_icon_size(100.0), 96.0);
+        // Round-trip in both directions for every preset.
+        for &preset in &ICON_SIZE_PRESETS {
+            assert_eq!(prev_icon_size(next_icon_size(preset)), preset);
+            assert_eq!(next_icon_size(prev_icon_size(preset)), preset);
+        }
+        assert_eq!(prev_icon_size(next_icon_size(0.0)), 0.0);
     }
 
     #[test]

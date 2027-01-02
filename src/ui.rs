@@ -558,6 +558,35 @@ pub fn ref_scale(output_width: f32) -> f32 {
     (output_width / 1920.0).clamp(0.5, 4.0)
 }
 
+/// The gear glyph (\u{2699}) at a given font size paints less ink than a
+/// primitive icon that fills the same box, so the mode switch enlarges the gear
+/// by this factor to optically match the three primitive icons (SPEC 7.2), and
+/// the Minimalist search-bar buttons shrink the primitives by the same factor
+/// to match the gear (SPEC 3.56). Pure constant, unit-adjacent to the icons.
+const GEAR_OPTICAL_FACTOR: f32 = 1.45;
+
+/// The search pill's side-button box (SPEC 3.56): both ends of the pill reserve
+/// this square so the pill keeps the SAME height whether it shows the loupe +
+/// dots (normal mode) or the layout icon + gear (Minimalist mode). The glyph
+/// inside is drawn at [`SEARCH_SIDE_ICON`] so all three share one optical size.
+const SEARCH_SIDE_BUTTON: f32 = 28.0;
+
+/// The glyph size inside the search pill's side-button box — the loupe's size,
+/// reused by the Minimalist layout icon and the gear (SPEC 3.55/3.56).
+const SEARCH_SIDE_ICON: f32 = 18.0;
+
+/// The Minimalist search-bar's left-button box (SPEC 3.57). The glyph must sit
+/// EXACTLY where the loupe sits in normal mode: the loupe occupies a
+/// `glyph × glyph` box at the pill's left padding, so the button box keeps the
+/// side-button HEIGHT (the pill height stays identical in both modes, SPEC
+/// 3.56) but its WIDTH equals the glyph width — centring the glyph inside the
+/// box then lands its centre exactly on the loupe's centre. The previous full
+/// `side × side` square pushed the glyph right by `(side − glyph) / 2` (user
+/// report). Pure so the alignment contract is unit-testable.
+pub fn search_side_box(glyph: f32, side: f32) -> (f32, f32) {
+    (glyph, side)
+}
+
 /// LaunchOS search pill width (UI-03): ~345px at the 1920px reference, scaled
 /// linearly, clamped to a usable minimum and to the available content width.
 pub fn search_pill_width(scale: f32, content_width: f32) -> f32 {
@@ -622,6 +651,16 @@ pub fn app_header(state: &State, opacity: f32, content_width: f32, scale: f32) -
     let pill_width = search_pill_width(scale, content_width);
     let search = search_field(state, opacity, pill_width, scale);
 
+    // Minimalist mode (SPEC 3.55): the heading and the layout switch disappear.
+    // The two grow zones stay empty so the search pill keeps its approved
+    // centre position in the row.
+    if state.config.ui.minimalist {
+        return row()
+            .gap(settings.heading_content_spacing)
+            .items_center()
+            .children([col().grow(1.0), search, col().grow(1.0)]);
+    }
+
     // First row of the HeaderLayer (user request, SPEC 7.6): title on the left,
     // search pill in the middle, mode switch on the right. The two grow zones
     // share the leftover space equally, so the pill sits at the centre of the
@@ -653,6 +692,48 @@ fn loupe(color: Color, size: f32) -> El {
             .view_box(24.0, 24.0),
     )
     .size(size, size)
+}
+
+/// The search field's placeholder: the configured string with the active layout's
+/// name appended after a dash ("Search Applications - Icons"), so the layout
+/// stays named inside the pill — which matters in Minimalist mode, where the
+/// heading and its subtitle are hidden (user request; SPEC 3.55).
+fn search_placeholder(state: &State) -> String {
+    let switch = &state.config.ui.mode_switch;
+    let label = match state.view_mode {
+        ViewMode::Icons => switch.label_icons.as_str(),
+        ViewMode::Cards => switch.label_cards.as_str(),
+        ViewMode::List => switch.label_list.as_str(),
+        ViewMode::Settings => switch.label_settings.as_str(),
+    };
+    placeholder_with_layout(state.config.ui.search_placeholder.as_str(), label)
+}
+
+/// Pure form of [`search_placeholder`]: the configured search string with the
+/// layout's name appended after a dash ("Search Applications - Icons").
+pub fn placeholder_with_layout(base: &str, label: &str) -> String {
+    format!("{base} - {label}")
+}
+
+/// The icon drawn inside a Minimalist-mode search-bar button (SPEC 3.55/3.56).
+/// It is painted at the size of the loupe it replaces, so the pill keeps its
+/// geometry. The three presentation layouts reuse the mode-switch primitives,
+/// but a primitive fills its whole box while the gear glyph paints less ink, so
+/// the primitives are drawn at `size / GEAR_OPTICAL_FACTOR` — the same factor by
+/// which the Settings gear is enlarged — to give every button icon the SAME
+/// optical size. Settings keeps the approved gear glyph in a centred wrapper.
+fn search_bar_icon(mode: ViewMode, color: Color, opacity: f32, size: f32) -> El {
+    let c = fade(color, opacity);
+    let primitive = size / GEAR_OPTICAL_FACTOR;
+    match mode {
+        ViewMode::Icons => icons_grid(c, primitive),
+        ViewMode::Cards => cards_stack(c, primitive),
+        ViewMode::List => list_bars(c, primitive),
+        ViewMode::Settings => col()
+            .size(size, size)
+            .center()
+            .children([txt("\u{2699}", size, c)]),
+    }
 }
 
 /// The circular button at the right end of the search pill: a theme-colored
@@ -714,7 +795,7 @@ fn search_field(state: &State, opacity: f32, pill_width: f32, scale: f32) -> El 
             fade(config::color(&search_settings.border_color), search_settings.border_opacity),
         )
         .children([
-            loupe(fade(secondary, opacity * 0.85), 18.0 * scale),
+            search_bar_left(state, opacity, scale, primary, secondary),
             // Single-line field: typed text never wraps into extra rows and the
             // caret scrolls horizontally inside the field instead. The text
             // (typed content and placeholder) is centered horizontally inside
@@ -724,14 +805,102 @@ fn search_field(state: &State, opacity: f32, pill_width: f32, scale: f32) -> El 
                 .key(SEARCH_KEY)
                 .align(Align::Center)
                 .on_edit(|s: &mut State| &mut s.query)
-                .placeholder(
-                    state.config.ui.search_placeholder.as_str(),
-                    fade(secondary, opacity),
-                )
+                .placeholder(search_placeholder(state), fade(secondary, opacity))
                 .color(fade(primary, opacity))
                 .grow(1.0),
-            search_more_button(opacity, 28.0 * scale, scale, secondary),
+            search_bar_right(state, opacity, scale, primary, secondary),
         ])
+}
+
+/// The search pill's left button (SPEC 3.55). Outside Minimalist mode it is the
+/// loupe. In Minimalist mode the loupe is replaced by the current layout's icon:
+/// pressing it advances to the next presentation layout (skipping Settings), and
+/// while Settings is open it returns to the previous presentation layout — the
+/// same behaviour as the gear. The icon stays neutral until the pointer is over
+/// it, then takes the theme's text colour (black on the day pill, white on the
+/// night pill); the blue selection colour is deliberately not used here.
+fn search_bar_left(
+    state: &State,
+    opacity: f32,
+    scale: f32,
+    primary: Color,
+    secondary: Color,
+) -> El {
+    let glyph = SEARCH_SIDE_ICON * scale;
+    if !state.config.ui.minimalist {
+        return loupe(fade(secondary, opacity * 0.85), glyph);
+    }
+    // Inside Settings the button shows the layout it returns to, which is also
+    // the layout the press selects and the wheel resizes.
+    let mode = match state.view_mode {
+        ViewMode::Settings => state.previous_presentation_layout(),
+        mode => mode,
+    };
+    let color = if state.search_layout_hovered { primary } else { secondary };
+    // SPEC 3.57: the glyph is centred EXACTLY where the loupe sits in normal
+    // mode — the box keeps the side-button height (the pill height stays
+    // identical in both modes, SPEC 3.56) but its width equals the glyph width,
+    // so the glyph's centre lands on the loupe's centre. The mouse wheel over
+    // the button steps this layout's icon size.
+    let (box_w, box_h) = search_side_box(glyph, SEARCH_SIDE_BUTTON * scale);
+    el()
+        .size(box_w, box_h)
+        .center()
+        .on_hover_change(|s: &mut State, inside, _| {
+            s.search_layout_hovered = inside;
+        })
+        .on_press(|s: &mut State| {
+            s.cycle_presentation_layout();
+        })
+        .on_wheel(move |s: &mut State, event: WheelEvent, _tx| {
+            // SPEC 3.56: the wheel over the layout icon steps its icon size along
+            // the Settings cycle. Rune reports the wheel with the wl_pointer axis
+            // convention (SPEC 7.2): rolling up (positive dy) enlarges, rolling
+            // down (negative dy) shrinks.
+            if event.dy >= WHEEL_PAGE_DEADZONE {
+                s.step_icon_size(mode, true);
+                true
+            } else if event.dy <= -WHEEL_PAGE_DEADZONE {
+                s.step_icon_size(mode, false);
+                true
+            } else {
+                false
+            }
+        })
+        .child(search_bar_icon(mode, color, opacity, glyph))
+}
+
+/// The search pill's right button (SPEC 3.55). Outside Minimalist mode it is the
+/// circular dots button. In Minimalist mode the dots are replaced by the gear
+/// already used for Settings, drawn in the same style as the left button: same
+/// size, neutral until hovered, theme text colour on hover. Pressing it opens
+/// Settings and pressing it again returns to the previous presentation layout.
+fn search_bar_right(
+    state: &State,
+    opacity: f32,
+    scale: f32,
+    primary: Color,
+    secondary: Color,
+) -> El {
+    let glyph = SEARCH_SIDE_ICON * scale;
+    if !state.config.ui.minimalist {
+        return search_more_button(opacity, SEARCH_SIDE_BUTTON * scale, scale, secondary);
+    }
+    let color = if state.search_gear_hovered { primary } else { secondary };
+    // SPEC 3.56: the gear button reserves the same side-button box as the left
+    // button so the pill height is identical in both modes; the glyph keeps the
+    // loupe's size.
+    let side = SEARCH_SIDE_BUTTON * scale;
+    el()
+        .size(side, side)
+        .center()
+        .on_hover_change(|s: &mut State, inside, _| {
+            s.search_gear_hovered = inside;
+        })
+        .on_press(|s: &mut State| {
+            s.toggle_settings_layout();
+        })
+        .child(search_bar_icon(ViewMode::Settings, color, opacity, glyph))
 }
 
 /// The icon painted inside a mode-switch button. Icons, Cards and List are
@@ -748,12 +917,12 @@ fn mode_icon(mode: ViewMode, color: Color, opacity: f32, icon_size: f32) -> El {
         ViewMode::Icons => icons_grid(c, icon_size),
         ViewMode::Cards => cards_stack(c, icon_size),
         ViewMode::List => list_bars(c, icon_size),
-        // The gear glyph is enlarged by 1.45× (≈45%) inside its button card so
-        // it optically matches the three primitive icons; the wrapper grows
-        // with the glyph and stays centered, so the glyph remains perfectly
+        // The gear glyph is enlarged by GEAR_OPTICAL_FACTOR inside its button
+        // card so it optically matches the three primitive icons; the wrapper
+        // grows with the glyph and stays centered, so the glyph remains perfectly
         // centered within the fixed `button_side × button_side` card.
         ViewMode::Settings => {
-            let gear = icon_size * 1.45;
+            let gear = icon_size * GEAR_OPTICAL_FACTOR;
             col().size(gear, gear).center().children([txt("\u{2699}", gear, c)])
         }
     }
@@ -977,7 +1146,29 @@ fn settings_view(
         },
     );
 
-    let mut cards: Vec<El> = vec![toggle_card, grid_toggle_card];
+    // Minimalist mode (SPEC 3.55): hides the sheet heading and the layout switch
+    // and moves layout navigation into the search bar. Like the other options it
+    // is recorded in the current-session layer, so it shows the modified marker
+    // and the pencil action (SPEC 11.6).
+    let minimalist_card = setting_card(
+        "\u{25A1}".to_string(),
+        "Minimalist".to_string(),
+        "Hide the heading and layout switch; navigate layouts from the search bar".to_string(),
+        if ui.minimalist { "On" } else { "Off" }.to_string(),
+        opacity,
+        settings,
+        switch_settings,
+        text_colors,
+        card_width,
+        tile(2),
+        state.config.is_setting_modified(config::KEY_MINIMALIST),
+        config::KEY_MINIMALIST,
+        |s: &mut State| {
+            s.toggle_minimalist();
+        },
+    );
+
+    let mut cards: Vec<El> = vec![toggle_card, grid_toggle_card, minimalist_card];
     // One icon-size card per layout (SPEC 7.2): clicking cycles the layout's
     // icon through the standard resolutions (main.rs ICON_SIZE_PRESETS); every
     // grid re-aligns proportionally to the new size (LaunchOS ratios).
@@ -1010,7 +1201,7 @@ fn settings_view(
             switch_settings,
             text_colors,
             card_width,
-            tile(index + 2),
+            tile(index + 3),
             state.config.is_setting_modified(config::icon_size_key(mode.name())),
             config::icon_size_key(mode.name()),
             move |s: &mut State| {
@@ -1934,6 +2125,25 @@ mod tests {
         assert!(!wheel_page(&mut state, 0.1, columns, rows));
         assert!(!wheel_page(&mut state, -0.5 + 0.4, columns, rows));
         assert_eq!(state.icons_page, last);
+    }
+
+    #[test]
+    fn minimalist_left_button_centres_the_glyph_on_the_loupe() {
+        // The loupe in normal mode occupies a glyph × glyph box at the pill's
+        // left padding: its centre sits glyph/2 from the padding edge. The
+        // Minimalist box must place the glyph's centre at the SAME point
+        // (SPEC 3.57): width = glyph, while the height keeps the side-button
+        // box so the pill height stays identical in both modes (SPEC 3.56).
+        let glyph = SEARCH_SIDE_ICON * 2.0;
+        let side = SEARCH_SIDE_BUTTON * 2.0;
+        let (w, h) = search_side_box(glyph, side);
+        assert!((w - glyph).abs() < 1e-6, "box width must equal the glyph width, got {w}");
+        assert!((h - side).abs() < 1e-6, "box height must keep the side-button box, got {h}");
+        assert!(
+            (w / 2.0 - glyph / 2.0).abs() < 1e-6,
+            "glyph centre must land on the loupe's centre"
+        );
+        assert!(side > glyph, "the side-button box must stay taller than the glyph");
     }
 
     #[test]

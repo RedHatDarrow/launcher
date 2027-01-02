@@ -119,6 +119,10 @@ end_x_fraction = 0.88
 
 [ui]
 default_view = "icons" # "icons", "cards", "list" ou "settings"
+# Modo Minimalista (SPEC 3.55): esconde o título/subtítulo e o seletor de
+# layouts do cabeçalho e move a navegação de layout para a própria barra de
+# pesquisa (ícone do layout à esquerda, engrenagem à direita).
+minimalist = false
 heading = "Applications"
 search_placeholder = "Search Applications" # verbatim LaunchOS (UI-03)
 empty_state_text = "No applications found"

@@ -51,6 +51,7 @@ fn empty_table() -> toml::Value {
 /// (SPEC 11.6, three-layer configuration stack).
 pub const KEY_THEME: &[&str] = &["theme"];
 pub const KEY_GRID_MODE: &[&str] = &["ui", "icons", "grid_mode"];
+pub const KEY_MINIMALIST: &[&str] = &["ui", "minimalist"];
 pub const KEY_ICON_SIZE_ICONS: &[&str] = &["ui", "icons", "icon_size"];
 pub const KEY_ICON_SIZE_CARDS: &[&str] = &["ui", "cards", "icon_size"];
 pub const KEY_ICON_SIZE_LIST: &[&str] = &["ui", "list", "icon_size"];
@@ -243,6 +244,9 @@ pub struct TextColors {
 #[serde(deny_unknown_fields)]
 pub struct UiConfig {
     pub default_view: String,
+    /// Minimalist mode (SPEC 3.55): hides the sheet heading and the layout
+    /// switch, moving layout navigation into the search bar itself.
+    pub minimalist: bool,
     pub heading: String,
     pub search_placeholder: String,
     pub empty_state_text: String,
